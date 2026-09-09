@@ -107,6 +107,69 @@ public class InteractiveSelectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadLineAsync_WithValidInput_ShouldReturnTrimmedInput()
+    {
+        // Arrange
+        Console.SetIn(new StringReader("  3  \n"));
+
+        // Act
+        var result = await _service.ReadLineAsync("请输入序号");
+
+        // Assert
+        result.Should().Be("3");
+    }
+
+    [Fact]
+    public async Task ReadLineAsync_WithEmptyInput_ShouldReturnNull()
+    {
+        // Arrange
+        Console.SetIn(new StringReader("\n"));
+
+        // Act
+        var result = await _service.ReadLineAsync("请输入序号");
+
+        // Assert
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ReadLineAsync_WithEof_ShouldReturnNullWithoutLooping()
+    {
+        // Arrange - 空输入流表示 EOF
+        Console.SetIn(new StringReader(string.Empty));
+
+        // Act
+        var result = await _service.ReadLineAsync("请输入序号");
+
+        // Assert
+        result.Should().BeNull();
+        _consoleOutput.ToString().Should().Contain("EOF");
+    }
+
+    [Fact]
+    public async Task ShowSingleSelectionAsync_WithEof_ShouldCancelWithoutLooping()
+    {
+        // Arrange - 空输入流表示 EOF，要求必选时不应无限重试
+        Console.SetIn(new StringReader(string.Empty));
+
+        var selector = new InteractiveSelector<SelectableOption>
+        {
+            Prompt = "请选择",
+            Items = new List<SelectableOption>
+            {
+                new() { DisplayName = "Option 1", Value = "opt1", IsAvailable = true }
+            },
+            Required = true
+        };
+
+        // Act
+        var result = await _service.ShowSingleSelectionAsync(selector);
+
+        // Assert
+        result.IsCancelled.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task ShowConfirmationAsync_WithYesInput_ShouldReturnTrue()
     {
         // Arrange

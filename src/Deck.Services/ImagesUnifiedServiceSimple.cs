@@ -12,7 +12,8 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
 {
     private readonly ILogger<ImagesUnifiedServiceSimple> _logger;
     private readonly IFileSystemService _fileSystemService;
-    
+    private readonly IResourceCleanupService _resourceCleanupService;
+
     // 三层目录路径
     private readonly string _imagesDirectory = ".deck/images";
     private readonly string _customDirectory = ".deck/custom";
@@ -20,10 +21,12 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
 
     public ImagesUnifiedServiceSimple(
         ILogger<ImagesUnifiedServiceSimple> logger,
-        IFileSystemService fileSystemService)
+        IFileSystemService fileSystemService,
+        IResourceCleanupService resourceCleanupService)
     {
         _logger = logger;
         _fileSystemService = fileSystemService;
+        _resourceCleanupService = resourceCleanupService;
     }
 
     public async Task<UnifiedResourceList> GetUnifiedResourceListAsync(string? environmentType = null)
@@ -85,29 +88,42 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
         };
     }
 
-    public async Task<List<CleaningOption>> GetCleaningOptionsAsync()
+    public async Task<List<CleaningOption>> GetCleaningOptionsAsync(int keepCount = 3)
     {
-        _logger.LogDebug("获取三层清理选项");
+        _logger.LogDebug("获取三层清理选项，保留数量: {KeepCount}", keepCount);
 
         var options = new List<CleaningOption>();
 
         // Images清理选项
-        var imagesCount = _fileSystemService.DirectoryExists(_imagesDirectory) 
-            ? Directory.GetDirectories(_imagesDirectory).Length 
+        var imagesCount = _fileSystemService.DirectoryExists(_imagesDirectory)
+            ? Directory.GetDirectories(_imagesDirectory).Length
             : 0;
 
         if (imagesCount > 0)
         {
+            // 选择性清理：按目录名逐个清理（容器 + 镜像 + 配置目录）
+            options.Add(new CleaningOption
+            {
+                Id = "images_selective",
+                DisplayName = "选择性清理（按目录名选择）",
+                Description = "列出 .deck/images/ 下的目录名，输入序号后一次性清理对应的容器、镜像和配置目录",
+                ResourceType = UnifiedResourceType.Images,
+                Strategy = CleaningStrategy.DeleteSpecific,
+                WarningLevel = ConfirmationLevel.High,
+                EstimatedCount = imagesCount
+            });
+
+            // 清理旧镜像：每个前缀保留最新 N 个
             options.Add(new CleaningOption
             {
                 Id = "images_keep_latest",
-                DisplayName = "清理旧镜像（保留最新3个）",
-                Description = "删除每个前缀下的旧镜像，每个前缀保留最新的3个镜像",
+                DisplayName = $"清理旧镜像（保留最新{keepCount}个）",
+                Description = $"删除每个前缀下的旧镜像，每个前缀保留最新的{keepCount}个镜像",
                 ResourceType = UnifiedResourceType.Images,
                 Strategy = CleaningStrategy.KeepLatestN,
                 WarningLevel = ConfirmationLevel.Medium,
-                EstimatedCount = Math.Max(0, imagesCount - 3),
-                Parameters = new Dictionary<string, object> { ["keepCount"] = 3 }
+                EstimatedCount = Math.Max(0, imagesCount - keepCount),
+                Parameters = new Dictionary<string, object> { ["keepCount"] = keepCount }
             });
         }
 
@@ -130,13 +146,60 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
     {
         _logger.LogInformation("执行清理操作: {CleaningOptionId}", cleaningOption.Id);
 
-        // 简化实现：仅返回成功结果
-        return new CleaningResult
+        var result = new CleaningResult();
+
+        var targets = ResolveCleaningTargets(cleaningOption);
+        if (targets.Count == 0)
         {
-            IsSuccess = true,
-            CleanedCount = 0,
-            CleanedResources = new List<string> { "清理功能暂未完整实现" }
-        };
+            result.IsSuccess = true;
+            result.CleanedResources.Add("没有需要清理的资源");
+            return result;
+        }
+
+        if (confirmationCallback != null)
+        {
+            var confirmed = await confirmationCallback(BuildConfirmationMessage(cleaningOption, targets));
+            if (!confirmed)
+            {
+                result.IsSuccess = true;
+                result.CleanedResources.Add("用户已取消清理操作");
+                return result;
+            }
+        }
+
+        var cleanedCount = 0;
+        var errors = new List<string>();
+
+        foreach (var target in targets)
+        {
+            var cleanupResult = await _resourceCleanupService.CleanupAsync(new ResourceCleanupRequest
+            {
+                ResourceType = cleaningOption.ResourceType,
+                ResourceName = target
+            });
+
+            result.CleanedResources.AddRange(cleanupResult.Details);
+
+            if (cleanupResult.IsSuccess)
+            {
+                cleanedCount++;
+                result.CleanedResources.Add($"✅ 已清理: {target}");
+            }
+            else
+            {
+                errors.AddRange(cleanupResult.Errors);
+                result.CleanedResources.AddRange(cleanupResult.Errors.Select(error => $"❌ {error}"));
+            }
+        }
+
+        result.CleanedCount = cleanedCount;
+        result.IsSuccess = errors.Count == 0;
+        if (!result.IsSuccess)
+        {
+            result.ErrorMessage = string.Join("; ", errors);
+        }
+
+        return result;
     }
 
     public async Task<ResourceValidationResult> ValidateResourceAsync(UnifiedResourceType resourceType, string resourceName)
@@ -167,6 +230,165 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
     }
 
     #region Private Helper Methods
+
+    /// <summary>
+    /// 解析清理选项对应的待清理资源名列表
+    /// </summary>
+    private List<string> ResolveCleaningTargets(CleaningOption cleaningOption)
+    {
+        if (cleaningOption.ResourceType != UnifiedResourceType.Images)
+        {
+            return new List<string>();
+        }
+
+        return cleaningOption.Strategy switch
+        {
+            CleaningStrategy.DeleteSpecific => ResolveSpecificTargets(cleaningOption),
+            CleaningStrategy.KeepLatestN => ResolveKeepLatestTargets(GetKeepCount(cleaningOption)),
+            _ => new List<string>()
+        };
+    }
+
+    /// <summary>
+    /// 获取清理选项中的保留数量
+    /// </summary>
+    private static int GetKeepCount(CleaningOption cleaningOption)
+    {
+        if (cleaningOption.Parameters.TryGetValue("keepCount", out var value))
+        {
+            if (value is int intValue)
+            {
+                return intValue;
+            }
+
+            if (value is string stringValue && int.TryParse(stringValue, out var parsed))
+            {
+                return parsed;
+            }
+        }
+
+        return 3;
+    }
+
+    /// <summary>
+    /// 解析"选择性清理"指定的资源名
+    /// </summary>
+    private static List<string> ResolveSpecificTargets(CleaningOption cleaningOption)
+    {
+        var targets = new List<string>();
+
+        if (cleaningOption.Parameters.TryGetValue("resourceNames", out var namesValue) &&
+            namesValue is IEnumerable<string> names)
+        {
+            targets.AddRange(names);
+        }
+
+        if (cleaningOption.Parameters.TryGetValue("resourceName", out var nameValue) &&
+            nameValue is string name && !string.IsNullOrWhiteSpace(name))
+        {
+            targets.Add(name);
+        }
+
+        return targets
+            .Where(target => !string.IsNullOrWhiteSpace(target))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// 计算"保留最新 N 个"策略下需要清理的资源名
+    /// </summary>
+    private List<string> ResolveKeepLatestTargets(int keepCount)
+    {
+        var targets = new List<string>();
+
+        if (!_fileSystemService.DirectoryExists(_imagesDirectory))
+        {
+            return targets;
+        }
+
+        var groups = Directory.GetDirectories(_imagesDirectory)
+            .Select(directory => new
+            {
+                Name = Path.GetFileName(directory),
+                CreatedAt = GetDirectoryCreationTime(directory)
+            })
+            .GroupBy(item => ExtractImagePrefix(item.Name));
+
+        foreach (var group in groups)
+        {
+            var ordered = group
+                .OrderByDescending(item => item.CreatedAt)
+                .ThenByDescending(item => item.Name, StringComparer.Ordinal)
+                .ToList();
+
+            if (ordered.Count <= keepCount)
+            {
+                continue;
+            }
+
+            targets.AddRange(ordered.Skip(keepCount).Select(item => item.Name));
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// 获取目录创建时间（失败时返回最小值）
+    /// </summary>
+    private static DateTime GetDirectoryCreationTime(string path)
+    {
+        try
+        {
+            return Directory.GetCreationTime(path);
+        }
+        catch (Exception)
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    /// <summary>
+    /// 提取镜像名前缀（去掉环境后缀和时间戳后缀，如 demo-1-20250101-0000-dev → demo-1）
+    /// </summary>
+    private static string ExtractImagePrefix(string imageName)
+    {
+        var name = imageName;
+
+        foreach (var suffix in new[] { "-dev", "-test", "-prod" })
+        {
+            if (name.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                name = name[..^suffix.Length];
+                break;
+            }
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(name, @"-\d{8}-\d{4}$");
+        if (match.Success)
+        {
+            name = name[..match.Index];
+        }
+
+        return name;
+    }
+
+    /// <summary>
+    /// 构建清理确认信息
+    /// </summary>
+    private static string BuildConfirmationMessage(CleaningOption cleaningOption, List<string> targets)
+    {
+        var lines = new List<string>
+        {
+            $"⚠️ [{cleaningOption.DisplayName}] 即将清理 {targets.Count} 个配置，",
+            "   将同时删除与目录名匹配的容器、镜像和配置目录（不可撤销）:"
+        };
+
+        lines.AddRange(targets.Select(target => $"  • {target}"));
+        lines.Add("确认执行清理操作?");
+
+        return string.Join(Environment.NewLine, lines);
+    }
 
     private List<UnifiedResource> GetImagesResources()
     {

@@ -118,7 +118,7 @@ public class ImagesCommandTests
         };
 
         _mockImagesUnifiedService
-            .Setup(x => x.GetCleaningOptionsAsync())
+            .Setup(x => x.GetCleaningOptionsAsync(It.IsAny<int>()))
             .ReturnsAsync(cleaningOptions);
 
         _mockInteractiveSelection
@@ -155,7 +155,7 @@ public class ImagesCommandTests
     {
         // Arrange
         _mockImagesUnifiedService
-            .Setup(x => x.GetCleaningOptionsAsync())
+            .Setup(x => x.GetCleaningOptionsAsync(It.IsAny<int>()))
             .ReturnsAsync(new List<CleaningOption>());
 
         // Act
@@ -173,7 +173,7 @@ public class ImagesCommandTests
         var cleaningOptions = CreateTestCleaningOptions();
         
         _mockImagesUnifiedService
-            .Setup(x => x.GetCleaningOptionsAsync())
+            .Setup(x => x.GetCleaningOptionsAsync(It.IsAny<int>()))
             .ReturnsAsync(cleaningOptions);
 
         _mockInteractiveSelection
@@ -207,7 +207,7 @@ public class ImagesCommandTests
         };
 
         _mockImagesUnifiedService
-            .Setup(x => x.GetCleaningOptionsAsync())
+            .Setup(x => x.GetCleaningOptionsAsync(It.IsAny<int>()))
             .ReturnsAsync(cleaningOptions);
 
         _mockInteractiveSelection
@@ -236,6 +236,121 @@ public class ImagesCommandTests
         // Assert
         result.Should().BeFalse();
         _mockConsoleDisplay.Verify(x => x.ShowError("清理失败: Cleaning failed"), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteCleanAsync_SelectiveOption_ShouldPassSelectedDirectoryToService()
+    {
+        // Arrange
+        var cleaningOptions = new List<CleaningOption>
+        {
+            new()
+            {
+                Id = "images_selective",
+                DisplayName = "选择性清理（按目录名选择）",
+                Description = "按目录名选择",
+                ResourceType = UnifiedResourceType.Images,
+                Strategy = CleaningStrategy.DeleteSpecific,
+                WarningLevel = ConfirmationLevel.High,
+                EstimatedCount = 2
+            }
+        };
+
+        _mockImagesUnifiedService
+            .Setup(x => x.GetCleaningOptionsAsync(It.IsAny<int>()))
+            .ReturnsAsync(cleaningOptions);
+
+        _mockImagesUnifiedService
+            .Setup(x => x.GetUnifiedResourceListAsync(null))
+            .ReturnsAsync(CreateTestResourceList());
+
+        _mockInteractiveSelection
+            .Setup(x => x.ShowSingleSelectionAsync(
+                It.IsAny<InteractiveSelector<SelectableOption>>(),
+                It.IsAny<SelectionStyle?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SelectionResult<SelectableOption>
+            {
+                SelectedItems = new List<SelectableOption>
+                {
+                    new() { Value = "images_selective" }
+                }
+            });
+
+        _mockInteractiveSelection
+            .Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("2");
+
+        CleaningOption? capturedOption = null;
+        _mockImagesUnifiedService
+            .Setup(x => x.ExecuteCleaningAsync(
+                It.IsAny<CleaningOption>(),
+                It.IsAny<Func<string, Task<bool>>?>()))
+            .Callback<CleaningOption, Func<string, Task<bool>>?>((option, _) => capturedOption = option)
+            .ReturnsAsync(new CleaningResult { IsSuccess = true, CleanedCount = 1 });
+
+        // Act
+        var result = await _imagesCommand.ExecuteCleanAsync();
+
+        // Assert
+        result.Should().BeTrue();
+        capturedOption.Should().NotBeNull();
+        capturedOption!.Parameters["resourceNames"].Should().BeEquivalentTo(new[] { "another-app-20241214-1000" });
+    }
+
+    [Fact]
+    public async Task ExecuteCleanAsync_SelectiveOption_WhenIndexInputCancelled_ShouldNotClean()
+    {
+        // Arrange
+        var cleaningOptions = new List<CleaningOption>
+        {
+            new()
+            {
+                Id = "images_selective",
+                DisplayName = "选择性清理（按目录名选择）",
+                Description = "按目录名选择",
+                ResourceType = UnifiedResourceType.Images,
+                Strategy = CleaningStrategy.DeleteSpecific,
+                WarningLevel = ConfirmationLevel.High,
+                EstimatedCount = 2
+            }
+        };
+
+        _mockImagesUnifiedService
+            .Setup(x => x.GetCleaningOptionsAsync(It.IsAny<int>()))
+            .ReturnsAsync(cleaningOptions);
+
+        _mockImagesUnifiedService
+            .Setup(x => x.GetUnifiedResourceListAsync(null))
+            .ReturnsAsync(CreateTestResourceList());
+
+        _mockInteractiveSelection
+            .Setup(x => x.ShowSingleSelectionAsync(
+                It.IsAny<InteractiveSelector<SelectableOption>>(),
+                It.IsAny<SelectionStyle?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SelectionResult<SelectableOption>
+            {
+                SelectedItems = new List<SelectableOption>
+                {
+                    new() { Value = "images_selective" }
+                }
+            });
+
+        // EOF / 空输入
+        _mockInteractiveSelection
+            .Setup(x => x.ReadLineAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string?)null);
+
+        // Act
+        var result = await _imagesCommand.ExecuteCleanAsync();
+
+        // Assert
+        result.Should().BeTrue();
+        _mockConsoleDisplay.Verify(x => x.ShowInfo("已取消清理操作"), Times.Once);
+        _mockImagesUnifiedService.Verify(
+            x => x.ExecuteCleaningAsync(It.IsAny<CleaningOption>(), It.IsAny<Func<string, Task<bool>>?>()),
+            Times.Never);
     }
 
     #endregion

@@ -31,8 +31,9 @@ public interface IImagesUnifiedService
     /// <summary>
     /// 获取三层清理选项和策略
     /// </summary>
+    /// <param name="keepCount">清理旧镜像时每个前缀保留的最新镜像数量</param>
     /// <returns>清理选项列表</returns>
-    Task<List<CleaningOption>> GetCleaningOptionsAsync();
+    Task<List<CleaningOption>> GetCleaningOptionsAsync(int keepCount = 3);
     
     /// <summary>
     /// 执行指定的清理操作

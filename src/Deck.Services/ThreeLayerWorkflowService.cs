@@ -213,6 +213,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
                     result.Action = ContainerAction.BuildAndStart;
                     var buildResult = await BuildAndStartContainerAsync(imageName, imageDir);
                     result.Success = buildResult.Success;
+                    result.ContainerName = buildResult.ContainerName;
                     result.Messages.AddRange(buildResult.Messages);
                     break;
             }

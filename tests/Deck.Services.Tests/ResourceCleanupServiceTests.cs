@@ -1,0 +1,267 @@
+using Deck.Core.Interfaces;
+using Deck.Core.Models;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+
+namespace Deck.Services.Tests;
+
+/// <summary>
+/// ResourceCleanupService单元测试 - 验证三层统一清理的删除逻辑
+/// </summary>
+public class ResourceCleanupServiceTests
+{
+    private const string ResourceName = "demo-1-20250101-0000-dev";
+    private const string ResourcePath = ".deck/images/" + ResourceName;
+
+    private readonly Mock<IFileSystemService> _fileSystemMock;
+    private readonly Mock<IProcessRunner> _processRunnerMock;
+    private readonly ResourceCleanupService _service;
+
+    public ResourceCleanupServiceTests()
+    {
+        _fileSystemMock = new Mock<IFileSystemService>();
+        _processRunnerMock = new Mock<IProcessRunner>();
+
+        _service = new ResourceCleanupService(
+            NullLogger<ResourceCleanupService>.Instance,
+            _fileSystemMock.Object,
+            _processRunnerMock.Object);
+    }
+
+    #region FindRelatedContainersAsync
+
+    [Fact]
+    public async Task FindRelatedContainersAsync_ShouldReturnOnlyRelatedContainers()
+    {
+        // Arrange
+        SetupProcessOutput("ps -a --format", $"{ResourceName}\nother-app\n{ResourceName}-test\ndeck_{ResourceName}");
+
+        // Act
+        var containers = await _service.FindRelatedContainersAsync(ResourceName);
+
+        // Assert
+        containers.Should().BeEquivalentTo(new[] { ResourceName, $"{ResourceName}-test", $"deck_{ResourceName}" });
+    }
+
+    [Fact]
+    public async Task FindRelatedContainersAsync_WhenEngineUnavailable_ShouldReturnEmpty()
+    {
+        // Arrange
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult { ExitCode = -1, StandardError = "podman not found" });
+
+        // Act
+        var containers = await _service.FindRelatedContainersAsync(ResourceName);
+
+        // Assert
+        containers.Should().BeEmpty();
+    }
+
+    #endregion
+
+    #region FindRelatedImagesAsync
+
+    [Fact]
+    public async Task FindRelatedImagesAsync_ShouldMatchRepositoryNameAndIgnoreUnrelated()
+    {
+        // Arrange
+        SetupProcessOutput(
+            "images --format",
+            $"localhost/{ResourceName}:latest\nlocalhost/other-app:latest\n{ResourceName}:v2\n<none>:<none>");
+
+        // Act
+        var images = await _service.FindRelatedImagesAsync(ResourceName);
+
+        // Assert
+        images.Should().BeEquivalentTo(new[] { $"localhost/{ResourceName}:latest", $"{ResourceName}:v2" });
+    }
+
+    #endregion
+
+    #region CleanupAsync
+
+    [Fact]
+    public async Task CleanupAsync_ShouldRemoveContainerImageAndConfigDirectory()
+    {
+        // Arrange
+        SetupConfigDirectoryExists();
+
+        var removedCommands = new List<string>();
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, CancellationToken>((_, arguments, _) => removedCommands.Add(arguments))
+            .ReturnsAsync((string _, string arguments, CancellationToken _) => new ProcessExecutionResult
+            {
+                ExitCode = 0,
+                StandardOutput = arguments.StartsWith("ps -a")
+                    ? ResourceName
+                    : arguments.StartsWith("images")
+                        ? $"localhost/{ResourceName}:latest"
+                        : string.Empty
+            });
+
+        // Act
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName
+        });
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.RemovedContainers.Should().Contain(ResourceName);
+        result.RemovedImages.Should().Contain($"localhost/{ResourceName}:latest");
+        result.ConfigDirectoryRemoved.Should().BeTrue();
+
+        removedCommands.Should().Contain($"rm -f {ResourceName}");
+        removedCommands.Should().Contain($"rmi -f localhost/{ResourceName}:latest");
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ResourcePath, true), Times.Once);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WhenEngineUnavailable_ShouldStillDeleteConfigDirectory()
+    {
+        // Arrange
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult { ExitCode = -1, StandardError = "podman not found" });
+        SetupConfigDirectoryExists();
+
+        // Act
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName
+        });
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.RemovedContainers.Should().BeEmpty();
+        result.RemovedImages.Should().BeEmpty();
+        result.ConfigDirectoryRemoved.Should().BeTrue();
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ResourcePath, true), Times.Once);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WithDryRun_ShouldNotDeleteAnything()
+    {
+        // Arrange
+        SetupProcessOutput("ps -a --format", ResourceName);
+        SetupProcessOutput("images --format", $"localhost/{ResourceName}:latest");
+        SetupConfigDirectoryExists();
+
+        // Act
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName,
+            DryRun = true
+        });
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.DryRun.Should().BeTrue();
+        result.RemovedContainers.Should().Contain(ResourceName);
+        result.RemovedImages.Should().Contain($"localhost/{ResourceName}:latest");
+        result.ConfigDirectoryRemoved.Should().BeTrue();
+
+        _fileSystemMock.Verify(
+            fileSystem => fileSystem.SafeDeleteDirectoryAsync(It.IsAny<string>(), It.IsAny<bool>()),
+            Times.Never);
+        _processRunnerMock.Verify(
+            runner => runner.RunAsync("podman", It.Is<string>(arguments => arguments.StartsWith("rm ")), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WithEmptyResourceName_ShouldReturnError()
+    {
+        // Act
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = "  "
+        });
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.Errors.Should().NotBeEmpty();
+        _processRunnerMock.Verify(
+            runner => runner.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_ForCustomResource_ShouldOnlyDeleteConfigDirectory()
+    {
+        // Arrange
+        _fileSystemMock.Setup(fileSystem => fileSystem.DirectoryExists(".deck/custom/my-config")).Returns(true);
+        _fileSystemMock
+            .Setup(fileSystem => fileSystem.SafeDeleteDirectoryAsync(".deck/custom/my-config", true))
+            .ReturnsAsync(true);
+
+        // Act
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Custom,
+            ResourceName = "my-config",
+            RemoveContainers = false,
+            RemoveImages = false
+        });
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.ConfigDirectoryRemoved.Should().BeTrue();
+        _processRunnerMock.Verify(
+            runner => runner.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WhenConfigDirectoryMissing_ShouldNotReportRemoval()
+    {
+        // Arrange
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult { ExitCode = 0 });
+
+        // Act
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName
+        });
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.ConfigDirectoryRemoved.Should().BeFalse();
+        result.Details.Should().Contain(detail => detail.Contains("配置目录不存在"));
+    }
+
+    #endregion
+
+    #region Helper Methods
+
+    private void SetupProcessOutput(string argumentPrefix, string output)
+    {
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync(
+                "podman",
+                It.Is<string>(arguments => arguments.StartsWith(argumentPrefix)),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult { ExitCode = 0, StandardOutput = output });
+    }
+
+    private void SetupConfigDirectoryExists()
+    {
+        _fileSystemMock.Setup(fileSystem => fileSystem.DirectoryExists(ResourcePath)).Returns(true);
+        _fileSystemMock
+            .Setup(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ResourcePath, true))
+            .ReturnsAsync(true);
+    }
+
+    #endregion
+}

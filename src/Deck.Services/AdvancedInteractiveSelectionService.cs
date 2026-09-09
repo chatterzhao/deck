@@ -263,7 +263,16 @@ public class AdvancedInteractiveSelectionService : IAdvancedInteractiveSelection
         while (!cancellationToken.IsCancellationRequested)
         {
             Console.Write($"{Cyan}❓ 请选择工作流程 (1-2)：{Reset}");
-            var input = Console.ReadLine()?.Trim();
+            var input = Console.ReadLine();
+
+            // 输入流已结束（如管道输入耗尽），安全中止而不是无限重试
+            if (input == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消选择{Reset}");
+                return Task.FromResult((string?)null);
+            }
+
+            input = input.Trim();
 
             if (string.IsNullOrEmpty(input))
             {

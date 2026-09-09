@@ -73,8 +73,8 @@ public class ImagesCommand
             _consoleDisplay.ShowInfo($"🧹 正在分析镜像清理策略 (保留: {keepCount} 个)...");
 
             // 获取清理选项
-            var cleaningOptions = await _imagesUnifiedService.GetCleaningOptionsAsync();
-            
+            var cleaningOptions = await _imagesUnifiedService.GetCleaningOptionsAsync(keepCount);
+
             if (cleaningOptions.Count == 0)
             {
                 _consoleDisplay.ShowInfo("没有需要清理的资源");
@@ -89,14 +89,47 @@ public class ImagesCommand
                 return true;
             }
 
-            // 执行清理
+            // 选择性清理：先按序号选择要清理的镜像配置目录
+            if (selectedOption.Strategy == CleaningStrategy.DeleteSpecific)
+            {
+                var targetDirectory = await SelectImageDirectoryByIndexAsync();
+                if (string.IsNullOrEmpty(targetDirectory))
+                {
+                    _consoleDisplay.ShowInfo("已取消清理操作");
+                    return true;
+                }
+
+                selectedOption.Parameters["resourceNames"] = new List<string> { targetDirectory };
+            }
+
+            // 执行清理（y/n 确认由回调完成，未确认不会删除任何内容）
+            var userCancelled = false;
             var result = await _imagesUnifiedService.ExecuteCleaningAsync(
                 selectedOption,
-                confirmationCallback: ConfirmCleaningAsync);
+                confirmationCallback: async message =>
+                {
+                    var confirmed = await ConfirmCleaningAsync(message);
+                    userCancelled = !confirmed;
+                    return confirmed;
+                });
+
+            if (userCancelled)
+            {
+                _consoleDisplay.ShowInfo("已取消清理操作");
+                return true;
+            }
 
             if (result.IsSuccess)
             {
-                _consoleDisplay.ShowSuccess($"清理完成: 删除了 {result.CleanedCount} 个资源");
+                if (result.CleanedCount == 0)
+                {
+                    _consoleDisplay.ShowInfo("没有需要清理的资源");
+                }
+                else
+                {
+                    _consoleDisplay.ShowSuccess($"清理完成: 删除了 {result.CleanedCount} 个资源");
+                }
+
                 if (result.CleanedResources.Any())
                 {
                     _consoleDisplay.ShowInfo("清理详情:");
@@ -312,6 +345,48 @@ public class ImagesCommand
             
         var selectedId = result.SelectedItems.FirstOrDefault()?.Value;
         return options.FirstOrDefault(o => o.Id == selectedId);
+    }
+
+    /// <summary>
+    /// 列出 .deck/images/ 下的目录名，让用户输入序号选择要清理的目录
+    /// 输入为空或检测到 EOF 时返回 null（取消清理）
+    /// </summary>
+    private async Task<string?> SelectImageDirectoryByIndexAsync()
+    {
+        var resourceList = await _imagesUnifiedService.GetUnifiedResourceListAsync();
+        var images = resourceList.Images;
+
+        if (!images.Any())
+        {
+            _consoleDisplay.ShowWarning("未找到任何镜像配置目录");
+            return null;
+        }
+
+        _consoleDisplay.ShowSubtitle($"请选择要清理的镜像配置目录 ({images.Count} 个):");
+        _consoleDisplay.ShowSeparator();
+
+        for (var i = 0; i < images.Count; i++)
+        {
+            var image = images[i];
+            var timeInfo = string.IsNullOrEmpty(image.RelativeTime) ? "" : $" ({image.RelativeTime})";
+            _consoleDisplay.ShowInfo($"  {i + 1}. {image.Name}{timeInfo}");
+        }
+
+        _consoleDisplay.ShowSeparator();
+
+        var input = await _interactiveSelection.ReadLineAsync("请输入序号（直接回车取消）");
+        if (string.IsNullOrEmpty(input))
+        {
+            return null;
+        }
+
+        if (!int.TryParse(input, out var index) || index < 1 || index > images.Count)
+        {
+            _consoleDisplay.ShowError($"无效的序号: {input}");
+            return null;
+        }
+
+        return images[index - 1].Name;
     }
 
     private async Task<bool> ConfirmCleaningAsync(string confirmationMessage)

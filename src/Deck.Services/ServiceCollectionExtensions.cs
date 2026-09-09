@@ -37,6 +37,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDirectoryManagementService, DirectoryManagementService>();
         services.AddSingleton<ISystemDetectionService, SystemDetectionService>();
         services.AddSingleton<IContainerService, ContainerService>();
+        services.AddSingleton<IProcessRunner, ProcessRunner>();
+        services.AddSingleton<IResourceCleanupService, ResourceCleanupService>();
         
         // 添加新的容器引擎管理服务
         services.AddSingleton<IContainerEngineManagementService, ContainerEngineManagementService>();

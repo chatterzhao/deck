@@ -288,9 +288,10 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
         var cleaningService = services.GetRequiredService<ICleaningService>();
         var directoryManagement = services.GetRequiredService<IDirectoryManagementService>();
+        var resourceCleanupService = services.GetRequiredService<IResourceCleanupService>();
         var loggingService = services.GetRequiredService<ILoggingService>();
-        
-        var command = new CleanCommand(consoleDisplay, interactiveSelection, cleaningService, directoryManagement, loggingService);
+
+        var command = new CleanCommand(consoleDisplay, interactiveSelection, cleaningService, directoryManagement, resourceCleanupService, loggingService);
         var success = await command.ExecuteAsync(keepCount);
         
         if (!success)

@@ -7,7 +7,7 @@ namespace Deck.Console.Commands;
 
 /// <summary>
 /// Clean命令 - 三层配置清理选择
-/// 提供Images/Custom/Templates三层清理选项
+/// 提供Images/Custom/Templates三层清理选项，按序号选择后确认删除
 /// </summary>
 public class CleanCommand
 {
@@ -15,6 +15,7 @@ public class CleanCommand
     private readonly IInteractiveSelectionService _interactiveSelection;
     private readonly ICleaningService _cleaningService;
     private readonly IDirectoryManagementService _directoryManagement;
+    private readonly IResourceCleanupService _resourceCleanupService;
     private readonly ILoggingService _loggingService;
     private readonly ILogger _logger;
 
@@ -23,12 +24,14 @@ public class CleanCommand
         IInteractiveSelectionService interactiveSelection,
         ICleaningService cleaningService,
         IDirectoryManagementService directoryManagement,
+        IResourceCleanupService resourceCleanupService,
         ILoggingService loggingService)
     {
         _consoleDisplay = consoleDisplay;
         _interactiveSelection = interactiveSelection;
         _cleaningService = cleaningService;
         _directoryManagement = directoryManagement;
+        _resourceCleanupService = resourceCleanupService;
         _loggingService = loggingService;
         _logger = _loggingService.GetLogger("Deck.Console.CleanCommand");
     }
@@ -42,10 +45,34 @@ public class CleanCommand
             _consoleDisplay.ShowInfo("🧹 资源清理 - 三层配置选择");
             _consoleDisplay.WriteLine();
 
-            // Get three-layer options to show what's available for cleaning
-            await DisplayThreeLayerCleaningOptionsAsync(keepCount);
+            // 获取三层配置选项
+            var threeLayerOptions = await _directoryManagement.GetThreeLayerOptionsAsync();
 
-            return true;
+            var items = BuildCleanupItems(threeLayerOptions);
+            if (!items.Any())
+            {
+                _consoleDisplay.ShowInfo("✨ 暂无资源需要清理");
+                _consoleDisplay.ShowInfo("💡 您的环境已经很干净了！");
+                return true;
+            }
+
+            DisplayCleanupItems(items, keepCount);
+
+            // 读取用户序号（输入为空或 EOF 时取消，不会无限重试）
+            var input = await _interactiveSelection.ReadLineAsync("请输入序号（直接回车取消）");
+            if (string.IsNullOrEmpty(input))
+            {
+                _consoleDisplay.ShowInfo("已取消清理操作");
+                return true;
+            }
+
+            if (!int.TryParse(input, out var index) || index < 1 || index > items.Count)
+            {
+                _consoleDisplay.ShowError($"❌ 无效的序号: {input}");
+                return true;
+            }
+
+            return await CleanupItemAsync(items[index - 1]);
         }
         catch (Exception ex)
         {
@@ -55,97 +82,171 @@ public class CleanCommand
         }
     }
 
-    private async Task DisplayThreeLayerCleaningOptionsAsync(int keepCount)
+    /// <summary>
+    /// 执行单个资源的清理（必须先通过 y/n 确认）
+    /// </summary>
+    private async Task<bool> CleanupItemAsync(CleanupItem item)
     {
-        try
+        if (item.Type == UnifiedResourceType.Templates)
         {
-            // Get three-layer options from directory management service
-            var threeLayerOptions = await _directoryManagement.GetThreeLayerOptionsAsync();
-
-            var layerOptions = new List<(string Name, int Count, string Description)>();
-
-            // Images layer
-            if (threeLayerOptions?.Images != null && threeLayerOptions.Images.Any())
-            {
-                layerOptions.Add(("images", threeLayerOptions.Images.Count, 
-                    "已构建镜像配置 - 包含 .deck/images/ 目录内容"));
-            }
-
-            // Custom layer
-            if (threeLayerOptions?.Custom != null && threeLayerOptions.Custom.Any())
-            {
-                layerOptions.Add(("custom", threeLayerOptions.Custom.Count, 
-                    "用户自定义配置 - 包含 .deck/custom/ 目录内容"));
-            }
-
-            // Templates layer
-            if (threeLayerOptions?.Templates != null && threeLayerOptions.Templates.Any())
-            {
-                layerOptions.Add(("templates", threeLayerOptions.Templates.Count, 
-                    "远程模板 - 包含 .deck/templates/ 目录内容"));
-            }
-
-            if (!layerOptions.Any())
-            {
-                _consoleDisplay.ShowInfo("✨ 暂无资源需要清理");
-                _consoleDisplay.ShowInfo("💡 您的环境已经很干净了！");
-                return;
-            }
-
-            // Display available cleaning options
-            _consoleDisplay.ShowInfo("请选择要清理的配置层:");
-            _consoleDisplay.WriteLine();
-
-            for (int i = 0; i < layerOptions.Count; i++)
-            {
-                var option = layerOptions[i];
-                _consoleDisplay.ShowInfo($"  {i + 1}. {GetLayerIcon(option.Name)} {GetLayerDisplayName(option.Name)} ({option.Count} 个配置)");
-                _consoleDisplay.ShowInfo($"     {option.Description}");
-                if (i < layerOptions.Count - 1)
-                {
-                    _consoleDisplay.WriteLine();
-                }
-            }
-
-            _consoleDisplay.WriteLine();
-
-            // Show cleaning recommendations
-            _consoleDisplay.ShowInfo("💡 清理建议:");
-            _consoleDisplay.ShowInfo($"   Images: 保留最新 {keepCount} 个镜像配置");
-            _consoleDisplay.ShowInfo("   Custom: 交互式选择要删除的配置");
-            _consoleDisplay.ShowInfo("   Templates: 不推荐清理（会自动更新）");
-
-            _consoleDisplay.WriteLine();
-
-            // For now, just show the available options
-            // TODO: Implement interactive selection and actual cleaning logic
-            _consoleDisplay.ShowWarning("⚠️  Clean 命令功能正在开发中");
-            _consoleDisplay.ShowInfo("💡 当前仅显示可清理的配置统计");
-            _consoleDisplay.ShowInfo("💡 您可以使用以下命令进行具体清理:");
-            _consoleDisplay.ShowInfo("   deck images clean    # 清理镜像配置");
-            _consoleDisplay.ShowInfo("   deck custom clean    # 清理自定义配置");
-            _consoleDisplay.ShowInfo("   deck templates clean # 清理模板（不推荐）");
+            _consoleDisplay.ShowWarning("⚠️  Templates 目录每次执行 deck start 时都会从远程仓库自动覆盖更新，清理意义不大");
+            _consoleDisplay.ShowInfo("💡 建议使用: deck templates update");
+            return true;
         }
-        catch (Exception ex)
+
+        ResourceCleanupRequest request;
+
+        if (item.Type == UnifiedResourceType.Images)
         {
-            _logger.LogError(ex, "Failed to display cleaning options");
-            _consoleDisplay.ShowError($"❌ 获取清理选项失败: {ex.Message}");
+            _consoleDisplay.ShowWarning("⚠️  你输入类型是镜像，将同时清理 images 下的目录、同名镜像、同名容器，请谨慎操作");
+            request = new ResourceCleanupRequest
+            {
+                ResourceType = UnifiedResourceType.Images,
+                ResourceName = item.Name
+            };
+        }
+        else
+        {
+            _consoleDisplay.ShowWarning($"⚠️  将删除自定义配置目录: .deck/custom/{item.Name}");
+            request = new ResourceCleanupRequest
+            {
+                ResourceType = UnifiedResourceType.Custom,
+                ResourceName = item.Name,
+                RemoveContainers = false,
+                RemoveImages = false
+            };
+        }
+
+        // 显示该层级的清理警告（来自 CleaningService）
+        await DisplayCleaningWarningsAsync(item);
+
+        // 删除前必须得到明确的 y/n 确认（EOF 时 ShowConfirmationAsync 返回默认值 false）
+        var confirmed = await _interactiveSelection.ShowConfirmationAsync(
+            $"确认删除 {item.Name} ？此操作无法撤销",
+            false);
+
+        if (!confirmed)
+        {
+            _consoleDisplay.ShowInfo("已取消清理操作");
+            return true;
+        }
+
+        _consoleDisplay.ShowInfo("🧹 正在清理资源...");
+        var result = await _resourceCleanupService.CleanupAsync(request);
+
+        foreach (var detail in result.Details)
+        {
+            _consoleDisplay.ShowInfo($"  {detail}");
+        }
+
+        if (result.IsSuccess)
+        {
+            _consoleDisplay.ShowSuccess($"✅ 清理完成: {item.Name} (共删除 {result.RemovedResourceCount} 个资源)");
+        }
+        else
+        {
+            _consoleDisplay.ShowError($"❌ 清理失败: {string.Join("; ", result.Errors)}");
+        }
+
+        return result.IsSuccess;
+    }
+
+    /// <summary>
+    /// 显示指定层级的清理警告
+    /// </summary>
+    private async Task DisplayCleaningWarningsAsync(CleanupItem item)
+    {
+        var cleaningType = item.Type switch
+        {
+            UnifiedResourceType.Images => CleaningType.Images,
+            UnifiedResourceType.Custom => CleaningType.Custom,
+            UnifiedResourceType.Templates => CleaningType.Templates,
+            _ => CleaningType.Selective
+        };
+
+        var warnings = await _cleaningService.GetCleaningWarningsAsync(
+            cleaningType,
+            new List<string> { item.Name });
+
+        foreach (var warning in warnings)
+        {
+            _consoleDisplay.ShowWarning($"⚠️  {warning.Message}");
+            if (!string.IsNullOrEmpty(warning.Suggestion))
+            {
+                _consoleDisplay.ShowInfo($"    💡 {warning.Suggestion}");
+            }
         }
     }
 
-    private static string GetLayerIcon(string layerName) => layerName switch
+    /// <summary>
+    /// 构建三层待清理资源清单（Images → Custom → Templates 顺序编号）
+    /// </summary>
+    private static List<CleanupItem> BuildCleanupItems(ThreeLayerOptions? threeLayerOptions)
     {
-        "images" => "🖼️",
-        "custom" => "⚙️",
-        "templates" => "📦",
+        var items = new List<CleanupItem>();
+
+        if (threeLayerOptions?.Images != null)
+        {
+            items.AddRange(threeLayerOptions.Images.Select(option =>
+                new CleanupItem(UnifiedResourceType.Images, option.Name)));
+        }
+
+        if (threeLayerOptions?.Custom != null)
+        {
+            items.AddRange(threeLayerOptions.Custom.Select(option =>
+                new CleanupItem(UnifiedResourceType.Custom, option.Name)));
+        }
+
+        if (threeLayerOptions?.Templates != null)
+        {
+            items.AddRange(threeLayerOptions.Templates.Select(option =>
+                new CleanupItem(UnifiedResourceType.Templates, option.Name)));
+        }
+
+        return items;
+    }
+
+    /// <summary>
+    /// 显示待清理资源清单
+    /// </summary>
+    private void DisplayCleanupItems(List<CleanupItem> items, int keepCount)
+    {
+        _consoleDisplay.ShowSubtitle("请选择要清理的配置:");
+        _consoleDisplay.ShowSeparator();
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            _consoleDisplay.ShowInfo($"  {i + 1}. {GetLayerIcon(item.Type)} {GetLayerDisplayName(item.Type)} - {item.Name}");
+        }
+
+        _consoleDisplay.ShowSeparator();
+        _consoleDisplay.ShowInfo("💡 清理说明:");
+        _consoleDisplay.ShowInfo($"   Images: 同时删除配置目录、同名镜像和同名容器（可用 --keep 调整保留数量，当前: {keepCount}）");
+        _consoleDisplay.ShowInfo("   Custom: 仅删除自定义配置目录（需二次确认）");
+        _consoleDisplay.ShowInfo("   Templates: 不推荐清理（deck start 会自动覆盖更新）");
+        _consoleDisplay.ShowInfo("   所有删除操作都需要 y/n 确认");
+        _consoleDisplay.WriteLine();
+    }
+
+    private static string GetLayerIcon(UnifiedResourceType type) => type switch
+    {
+        UnifiedResourceType.Images => "🖼️",
+        UnifiedResourceType.Custom => "⚙️",
+        UnifiedResourceType.Templates => "📦",
         _ => "📁"
     };
 
-    private static string GetLayerDisplayName(string layerName) => layerName switch
+    private static string GetLayerDisplayName(UnifiedResourceType type) => type switch
     {
-        "images" => "Images",
-        "custom" => "Custom", 
-        "templates" => "Templates",
-        _ => layerName
+        UnifiedResourceType.Images => "Images",
+        UnifiedResourceType.Custom => "Custom",
+        UnifiedResourceType.Templates => "Templates",
+        _ => "未知"
     };
+
+    /// <summary>
+    /// 待清理资源项
+    /// </summary>
+    private sealed record CleanupItem(UnifiedResourceType Type, string Name);
 }

@@ -75,6 +75,17 @@ public interface IInteractiveSelectionService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 读取一行用户输入（用于序号选择等场景）
+    /// 输入为空或检测到 EOF 时返回 null，调用方应据此安全中止操作
+    /// </summary>
+    /// <param name="prompt">提示信息</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>去除首尾空白后的输入内容；输入为空或 EOF 时返回 null</returns>
+    Task<string?> ReadLineAsync(
+        string prompt,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// 显示进度条
     /// </summary>
     /// <param name="title">标题</param>
