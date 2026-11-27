@@ -160,7 +160,7 @@ public class DoctorCommand
             _consoleDisplay.ShowInfo($"  操作系统: {systemInfo.OperatingSystem} {systemInfo.Version}");
             _consoleDisplay.ShowInfo($"  架构: {systemInfo.Architecture}");
             _consoleDisplay.ShowInfo($"  可用内存: {systemInfo.AvailableMemoryMb}MB");
-            _consoleDisplay.ShowInfo($"  可用磁盘空间: {systemInfo.AvailableDiskSpaceGb}GB");
+            _consoleDisplay.ShowInfo($"  可用磁盘空间: {systemInfo.AvailableDiskSpaceGb:0.##}GB");
             
             return true;
         }

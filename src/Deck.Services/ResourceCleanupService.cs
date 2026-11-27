@@ -122,13 +122,26 @@ public class ResourceCleanupService : IResourceCleanupService
             request.ResourceName,
             request.DryRun);
 
-        var containers = request.RemoveContainers
+        var shouldInspectContainers = request.RemoveContainers || request.RemoveImages;
+        var containers = shouldInspectContainers
             ? await FindRelatedContainersAsync(request.ResourceName, cancellationToken)
             : new List<string>();
 
         var images = request.RemoveImages
             ? await FindRelatedImagesAsync(request.ResourceName, cancellationToken)
             : new List<string>();
+
+        if (!request.DryRun)
+        {
+            var productionContainers = containers.Where(IsProductionContainerName).ToList();
+            if (productionContainers.Count > 0)
+            {
+                result.Errors.Add($"检测到生产容器: {string.Join(", ", productionContainers)}。已终止清理，请先手动处理生产容器。");
+                result.Details.Add("🛑 生产环境保护：未删除任何容器、镜像或配置目录");
+                _logger.LogWarning("清理资源 {ResourceName} 被生产容器保护: {Containers}", request.ResourceName, productionContainers);
+                return result;
+            }
+        }
 
         if (request.DryRun)
         {
@@ -242,6 +255,14 @@ public class ResourceCleanupService : IResourceCleanupService
         }
 
         return removeResult.IsSuccess;
+    }
+
+    private static bool IsProductionContainerName(string containerName)
+    {
+        return containerName.EndsWith("-prod", StringComparison.OrdinalIgnoreCase) ||
+               containerName.EndsWith("_prod", StringComparison.OrdinalIgnoreCase) ||
+               containerName.EndsWith("-production", StringComparison.OrdinalIgnoreCase) ||
+               containerName.EndsWith("_production", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -18,15 +18,21 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     private readonly ILogger<ContainerEngineManagementService> _logger;
     private readonly ILoggerFactory _loggerFactory;
     private readonly IConsoleUIService _consoleUIService;
+    private readonly IUserInteractionPolicy _interactionPolicy;
+    private readonly IInteractiveSelectionService _interactiveSelection;
 
     public ContainerEngineManagementService(
         ILogger<ContainerEngineManagementService> logger,
         ILoggerFactory loggerFactory,
-        IConsoleUIService consoleUIService)
+        IConsoleUIService consoleUIService,
+        IUserInteractionPolicy interactionPolicy,
+        IInteractiveSelectionService interactiveSelection)
     {
         _logger = logger;
         _loggerFactory = loggerFactory;
         _consoleUIService = consoleUIService;
+        _interactionPolicy = interactionPolicy;
+        _interactiveSelection = interactiveSelection;
     }
 
     /// <summary>
@@ -35,8 +41,40 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     /// <returns>容器引擎信息</returns>
     public async Task<ContainerEngineInfo> CheckAndHandleContainerEngineAsync()
     {
-        var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>());
+        var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
+
+        if (string.Equals(_interactionPolicy.PreferredEngine, "kiri", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!IsCommandAvailable("kiri") && !await InstallEngineAsync("kiri"))
+            {
+                return new ContainerEngineInfo
+                {
+                    Type = ContainerEngineType.None,
+                    IsAvailable = false,
+                    ErrorMessage = "Kiri 安装失败或已取消"
+                };
+            }
+
+            if (!await ExecuteCommandAsync("docker context use kiri"))
+            {
+                return new ContainerEngineInfo
+                {
+                    Type = ContainerEngineType.Docker,
+                    IsAvailable = false,
+                    ErrorMessage = "无法切换 Docker context，请手动执行: docker context use kiri"
+                };
+            }
+        }
+
         var containerEngineInfo = await systemService.DetectContainerEngineAsync();
+
+        if (!containerEngineInfo.IsAvailable &&
+            (string.Equals(_interactionPolicy.PreferredEngine, "kiri", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(_interactionPolicy.PreferredEngine, "docker", StringComparison.OrdinalIgnoreCase)))
+        {
+            var installed = await InstallEngineAsync(_interactionPolicy.PreferredEngine!);
+            return installed ? await systemService.DetectContainerEngineAsync() : containerEngineInfo;
+        }
 
         // 如果容器引擎不可用但错误信息提到 Podman machine，尝试自动初始化
         if (!containerEngineInfo.IsAvailable &&
@@ -108,7 +146,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     /// <returns>是否需要重新安装</returns>
     public async Task<bool> CheckAndHandlePodmanReinstallationAsync()
     {
-        var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>());
+        var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
         var containerEngineInfo = await systemService.DetectContainerEngineAsync();
 
         // 检查Podman是否通过brew安装
@@ -148,11 +186,142 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     /// <returns>是否安装成功</returns>
     public async Task<bool> InstallContainerEngineAsync()
     {
+        if (!string.IsNullOrWhiteSpace(_interactionPolicy.PreferredEngine))
+        {
+            return await InstallEngineAsync(_interactionPolicy.PreferredEngine);
+        }
+
+        if (_interactionPolicy.AssumeYes)
+        {
+            return await InstallEngineAsync("podman");
+        }
+
+        if (!_interactionPolicy.CanPrompt)
+        {
+            _consoleUIService.ShowError("非交互模式下不会自动安装容器引擎");
+            _consoleUIService.ShowInfo("请显式执行: deck install <kiri|podman|docker> --yes --no-interactive");
+            return false;
+        }
+
+        var options = new List<SelectableOption>
+        {
+            new() { Value = "kiri", DisplayName = "Kiri - 轻量 Docker 兼容引擎 (推荐 macOS)" },
+            new() { Value = "podman", DisplayName = "Podman - 无守护进程容器引擎" },
+            new() { Value = "docker", DisplayName = "Docker - Docker Desktop / Engine" }
+        };
+
+        var result = await _interactiveSelection.ShowSingleSelectionAsync(new InteractiveSelector<SelectableOption>
+        {
+            Prompt = "请选择要安装的容器引擎",
+            Items = options,
+            Required = false
+        });
+
+        if (result.IsCancelled || result.SelectedItem == null)
+        {
+            _consoleUIService.ShowInfo("已取消安装");
+            return false;
+        }
+
+        return await InstallEngineAsync(result.SelectedItem.Value);
+    }
+
+    public async Task<bool> InstallEngineAsync(string engine)
+    {
+        var normalizedEngine = engine.Trim().ToLowerInvariant();
+        if (normalizedEngine is not ("kiri" or "podman" or "docker"))
+        {
+            _consoleUIService.ShowError($"不支持的容器引擎: {engine}");
+            return false;
+        }
+
+        if (normalizedEngine == "podman")
+        {
+            return await InstallPodmanInteractiveAsync();
+        }
+
+        if (normalizedEngine == "kiri" && IsCommandAvailable("kiri"))
+        {
+            var existingSystemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
+            var existingSystemInfo = await existingSystemService.GetSystemInfoAsync();
+            if (existingSystemInfo.OperatingSystem == OperatingSystemType.MacOS)
+            {
+                await ExecuteCommandAsync("open -a Kiri");
+            }
+
+            if (!await ExecuteCommandAsync("docker context use kiri"))
+            {
+                _consoleUIService.ShowError("无法切换 Docker context，请手动执行: docker context use kiri");
+                return false;
+            }
+
+            var existingDetected = await existingSystemService.DetectContainerEngineAsync();
+            _consoleUIService.ShowInfo(existingDetected.IsAvailable ? "✅ Kiri 已安装并可用" : "Kiri 已安装，请等待引擎启动后运行 deck doctor");
+            return true;
+        }
+
+        var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
+        var systemInfo = await systemService.GetSystemInfoAsync();
+        var installCommand = GetDockerCompatibleInstallCommand(normalizedEngine, systemInfo);
+
+        if (installCommand == null)
+        {
+            _consoleUIService.ShowError($"当前系统不支持自动安装 {normalizedEngine}");
+            ShowDockerCompatibleManualInstructions(normalizedEngine, systemInfo);
+            return false;
+        }
+
+        if (!await ConfirmEngineInstallationAsync(normalizedEngine, installCommand))
+        {
+            _consoleUIService.ShowInfo("已取消安装");
+            return false;
+        }
+
+        _consoleUIService.ShowInfo($"🔧 正在安装 {normalizedEngine}...");
+        var installSuccess = await ExecuteInstallCommand(installCommand);
+        if (!installSuccess)
+        {
+            _consoleUIService.ShowError($"❌ {normalizedEngine} 安装失败");
+            return false;
+        }
+
+        if (normalizedEngine == "kiri")
+        {
+            if (systemInfo.OperatingSystem == OperatingSystemType.MacOS)
+            {
+                await ExecuteCommandAsync("open -a Kiri");
+            }
+
+            if (!await ExecuteCommandAsync("docker context use kiri"))
+            {
+                _consoleUIService.ShowWarning("Kiri 已安装，但无法切换 Docker context；请手动执行: docker context use kiri");
+                return false;
+            }
+        }
+        else if (systemInfo.OperatingSystem == OperatingSystemType.MacOS &&
+                 !await ExecuteCommandAsync("open -a Docker"))
+        {
+            _consoleUIService.ShowWarning("Docker 已安装，请手动启动 Docker Desktop");
+        }
+
+        var detected = await systemService.DetectContainerEngineAsync();
+        if (!detected.IsAvailable)
+        {
+            _consoleUIService.ShowWarning($"{normalizedEngine} 已安装，但引擎尚未就绪；请启动应用后运行 deck doctor");
+            return true;
+        }
+
+        _consoleUIService.ShowSuccess($"✅ {normalizedEngine} 安装完成");
+        return true;
+    }
+
+    private async Task<bool> InstallPodmanInteractiveAsync()
+    {
         _consoleUIService.ShowWarning("⚠️ 未检测到容器引擎");
         _consoleUIService.ShowInfo("💡 Deck需要Podman(或Docker)和podman-compose(或docker-compose)来运行容器");
 
         // 检查操作系统并提供适当建议
-        var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>());
+        var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
         var systemInfo = await systemService.GetSystemInfoAsync();
 
         if (systemInfo.OperatingSystem == OperatingSystemType.MacOS)
@@ -211,7 +380,18 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
             _consoleUIService.ShowInfo("     - 手动安装: 从 https://github.com/containers/podman-compose 下载并安装");
         }
 
-        var install = _consoleUIService.ShowConfirmation("是否尝试自动安装Podman和podman-compose？");
+        var install = _interactionPolicy.AssumeYes;
+        if (!install && !_interactionPolicy.CanPrompt)
+        {
+            _consoleUIService.ShowError("非交互模式下不会自动安装 Podman");
+            _consoleUIService.ShowInfo("请显式执行: deck install podman --yes --no-interactive");
+            return false;
+        }
+
+        if (!install)
+        {
+            install = _consoleUIService.ShowConfirmation("是否尝试自动安装Podman和podman-compose？");
+        }
         if (!install)
         {
             _consoleUIService.ShowInfo("💡 您可以选择手动安装Podman(或Docker)和podman-compose(或docker-compose)");
@@ -328,6 +508,87 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
                 _consoleUIService.ShowInfo("  CentOS/RHEL: sudo yum install -y podman");
             }
             return false;
+        }
+    }
+
+    private PodmanInstallCommand? GetDockerCompatibleInstallCommand(string engine, SystemInfo systemInfo)
+    {
+        if (engine == "kiri")
+        {
+            if (systemInfo.OperatingSystem == OperatingSystemType.MacOS && IsCommandAvailable("brew"))
+            {
+                return new PodmanInstallCommand
+                {
+                    PackageManager = "Homebrew",
+                    Command = "brew install --cask libracoder/kiri/kiri",
+                    RequiresAdmin = false,
+                    WarningMessage = "Kiri 当前为 beta，安装后会自动配置 kiri Docker context"
+                };
+            }
+
+            return null;
+        }
+
+        return systemInfo.OperatingSystem switch
+        {
+            OperatingSystemType.MacOS when IsCommandAvailable("brew") => new PodmanInstallCommand
+            {
+                PackageManager = "Homebrew",
+                Command = "brew install --cask docker",
+                RequiresAdmin = false
+            },
+            OperatingSystemType.Linux when IsCommandAvailable("apt") => new PodmanInstallCommand
+            {
+                PackageManager = "APT",
+                Command = "sudo apt update && sudo apt install -y docker.io docker-compose-v2",
+                RequiresAdmin = true
+            },
+            OperatingSystemType.Windows when IsCommandAvailable("winget") => new PodmanInstallCommand
+            {
+                PackageManager = "WinGet",
+                Command = "winget install --id Docker.DockerDesktop --accept-source-agreements --accept-package-agreements",
+                RequiresAdmin = false
+            },
+            _ => null
+        };
+    }
+
+    private Task<bool> ConfirmEngineInstallationAsync(string engine, PodmanInstallCommand installCommand)
+    {
+        _consoleUIService.ShowInfo($"📦 准备安装 {engine}");
+        _consoleUIService.ShowInfo($"   包管理器: {installCommand.PackageManager}");
+        _consoleUIService.ShowInfo($"   命令: {installCommand.Command}");
+
+        if (!string.IsNullOrEmpty(installCommand.WarningMessage))
+        {
+            _consoleUIService.ShowWarning(installCommand.WarningMessage);
+        }
+
+        if (_interactionPolicy.AssumeYes)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (!_interactionPolicy.CanPrompt)
+        {
+            _consoleUIService.ShowError("非交互模式下需要显式确认安装");
+            _consoleUIService.ShowInfo($"请执行: deck install {engine} --yes --no-interactive");
+            return Task.FromResult(false);
+        }
+
+        return Task.FromResult(_consoleUIService.ShowConfirmation($"是否继续安装 {engine}？"));
+    }
+
+    private void ShowDockerCompatibleManualInstructions(string engine, SystemInfo systemInfo)
+    {
+        _consoleUIService.ShowInfo($"💡 请手动安装 {engine}:");
+        _consoleUIService.ShowInfo(engine == "kiri"
+            ? "   https://runkiri.com/download/"
+            : "   https://docs.docker.com/get-docker/");
+
+        if (engine == "kiri")
+        {
+            _consoleUIService.ShowInfo("   安装后打开 Kiri，并执行: docker context use kiri");
         }
     }
 
@@ -629,7 +890,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     {
         try
         {
-            var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>());
+            var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
             var systemInfo = await systemService.GetSystemInfoAsync();
             var installCommand = GetPodmanInstallCommand(systemInfo);
 
@@ -729,7 +990,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     {
         try
         {
-            var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>());
+            var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
             var systemInfo = await systemService.GetSystemInfoAsync();
         
             // 检查是否可以通过包管理器安装 podman-compose

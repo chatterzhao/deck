@@ -146,6 +146,72 @@ public class ResourceCleanupServiceTests
     }
 
     [Fact]
+    public async Task CleanupAsync_WhenProductionContainerExists_ShouldAbortBeforeAnyDeletion()
+    {
+        SetupConfigDirectoryExists();
+        var productionContainer = $"{ResourceName}-prod";
+        var commands = new List<string>();
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, CancellationToken>((_, arguments, _) => commands.Add(arguments))
+            .ReturnsAsync((string _, string arguments, CancellationToken _) => new ProcessExecutionResult
+            {
+                ExitCode = 0,
+                StandardOutput = arguments.StartsWith("ps -a")
+                    ? $"{ResourceName}\n{productionContainer}"
+                    : arguments.StartsWith("images")
+                        ? $"localhost/{ResourceName}:latest"
+                        : string.Empty
+            });
+
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName
+        });
+
+        result.IsSuccess.Should().BeFalse();
+        result.Errors.Should().Contain(error => error.Contains("生产容器") && error.Contains(productionContainer));
+        result.RemovedContainers.Should().BeEmpty();
+        result.RemovedImages.Should().BeEmpty();
+        result.ConfigDirectoryRemoved.Should().BeFalse();
+        commands.Should().NotContain(arguments => arguments.StartsWith("stop ") || arguments.StartsWith("rm ") || arguments.StartsWith("rmi "));
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WhenOnlyRemovingImageAndProductionContainerExists_ShouldStillAbort()
+    {
+        SetupConfigDirectoryExists();
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string arguments, CancellationToken _) => new ProcessExecutionResult
+            {
+                ExitCode = 0,
+                StandardOutput = arguments.StartsWith("ps -a")
+                    ? $"{ResourceName}-production"
+                    : arguments.StartsWith("images")
+                        ? $"localhost/{ResourceName}:latest"
+                        : string.Empty
+            });
+
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName,
+            RemoveContainers = false,
+            RemoveImages = true,
+            RemoveConfigDirectory = false
+        });
+
+        result.IsSuccess.Should().BeFalse();
+        _processRunnerMock.Verify(
+            runner => runner.RunAsync("podman", It.Is<string>(arguments => arguments.StartsWith("rmi ")), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
+    }
+
+    [Fact]
     public async Task CleanupAsync_WithDryRun_ShouldNotDeleteAnything()
     {
         // Arrange

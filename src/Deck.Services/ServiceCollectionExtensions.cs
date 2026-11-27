@@ -13,6 +13,7 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient();
         
         // 添加核心服务
+        services.AddSingleton<IUserInteractionPolicy, UserInteractionPolicy>();
         services.AddSingleton<IConfigurationService, ConfigurationService>();
         services.AddSingleton<IConfigurationMerger, ConfigurationMerger>();
         services.AddSingleton<IConfigurationValidator, ConfigurationValidator>();

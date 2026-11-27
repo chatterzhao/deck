@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 
 namespace Deck.Services.Tests;
 
+[Collection("ConsoleDisplayTests")]
 public class InteractiveSelectionServiceTests : IDisposable
 {
     private readonly InteractiveSelectionService _service;

@@ -33,7 +33,7 @@ public class SystemInfo
     /// <summary>
     /// 可用磁盘空间 (GB)
     /// </summary>
-    public long AvailableDiskSpaceGb { get; set; }
+    public double AvailableDiskSpaceGb { get; set; }
 }
 
 /// <summary>

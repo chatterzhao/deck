@@ -27,6 +27,8 @@ public class StartCommandServiceSimple : IStartCommandService
     private readonly IFileSystemService _fileSystemService;
     private readonly IEnvironmentConfigurationService _environmentConfigurationService;
     private readonly IContainerEngineManagementService _containerEngineManagementService; // 添加容器引擎管理服务
+    private readonly IProcessRunner _processRunner;
+    private readonly IUserInteractionPolicy _interactionPolicy;
 
     // 目录常量
     private const string DeckDir = ".deck";
@@ -43,7 +45,9 @@ public class StartCommandServiceSimple : IStartCommandService
         IRemoteTemplatesService remoteTemplatesService,
         IFileSystemService fileSystemService,
         IEnvironmentConfigurationService environmentConfigurationService,
-        IContainerEngineManagementService containerEngineManagementService) // 注入容器引擎管理服务
+        IContainerEngineManagementService containerEngineManagementService,
+        IProcessRunner processRunner,
+        IUserInteractionPolicy interactionPolicy) // 注入容器引擎管理服务
     {
         _logger = logger;
         _loggerFactory = loggerFactory;
@@ -54,6 +58,8 @@ public class StartCommandServiceSimple : IStartCommandService
         _fileSystemService = fileSystemService;
         _environmentConfigurationService = environmentConfigurationService;
         _containerEngineManagementService = containerEngineManagementService; // 初始化容器引擎管理服务
+        _processRunner = processRunner;
+        _interactionPolicy = interactionPolicy;
     }
 
     public async Task<StartCommandResult> ExecuteAsync(string? envType, CancellationToken cancellationToken = default)
@@ -83,8 +89,48 @@ public class StartCommandServiceSimple : IStartCommandService
                 return StartCommandResult.Failure("模板不可用");
             }
 
-            // 显示选择界面
-            var selectedOption = _consoleUIService.ShowThreeLayerSelection(options);
+            if (!string.IsNullOrWhiteSpace(_interactionPolicy.TargetName) &&
+                _interactionPolicy.TargetType.HasValue)
+            {
+                return _interactionPolicy.TargetType.Value switch
+                {
+                    OptionType.Image => await StartFromImageAsync(_interactionPolicy.TargetName, cancellationToken),
+                    OptionType.Config => await StartFromConfigAsync(_interactionPolicy.TargetName, cancellationToken),
+                    OptionType.Template => await HandleTemplateSelectionAsync(
+                        _interactionPolicy.TargetName,
+                        options.EnvType,
+                        cancellationToken),
+                    _ => StartCommandResult.Failure("未知的目标类型")
+                };
+            }
+
+            StartCommandSelectableOption? selectedOption;
+            if (!_interactionPolicy.CanPrompt)
+            {
+                var availableOptions = options.Images
+                    .Where(option => option.IsAvailable)
+                    .Select(option => new StartCommandSelectableOption { Type = OptionType.Image, Name = option.Name })
+                    .Concat(options.Configs.Where(option => option.IsAvailable).Select(option => new StartCommandSelectableOption { Type = OptionType.Config, Name = option.Name }))
+                    .Concat(options.Templates.Where(option => option.IsAvailable).Select(option => new StartCommandSelectableOption { Type = OptionType.Template, Name = option.Name }))
+                    .ToList();
+
+                if (availableOptions.Count == 1)
+                {
+                    selectedOption = availableOptions[0];
+                }
+                else
+                {
+                    var names = string.Join(", ", availableOptions.Select(option => $"{option.Type}:{option.Name}"));
+                    _consoleUIService.ShowError("非交互模式下存在多个目标，必须使用 --target 指定");
+                    _consoleUIService.ShowInfo($"可用目标: {(string.IsNullOrEmpty(names) ? "无" : names)}");
+                    return StartCommandResult.Failure("非交互模式缺少 --target 参数");
+                }
+            }
+            else
+            {
+                selectedOption = _consoleUIService.ShowThreeLayerSelection(options);
+            }
+
             if (selectedOption == null)
             {
                 return StartCommandResult.Failure("用户取消了选择");
@@ -205,6 +251,18 @@ public class StartCommandServiceSimple : IStartCommandService
         options.Configs = LoadConfigOptions(options.EnvType);
         options.Templates = LoadTemplateOptions(options.EnvType);
 
+        if (!string.IsNullOrEmpty(envType) &&
+            options.Images.Count == 0 &&
+            options.Configs.Count == 0 &&
+            options.Templates.Count == 0)
+        {
+            _consoleUIService.ShowWarning($"未找到 '{envType}-' 开头的配置，改为显示全部选项");
+            options.EnvType = "unknown";
+            options.Images = LoadImageOptions(options.EnvType);
+            options.Configs = LoadConfigOptions(options.EnvType);
+            options.Templates = LoadTemplateOptions(options.EnvType);
+        }
+
         return Task.FromResult(options);
     }
 
@@ -241,7 +299,7 @@ public class StartCommandServiceSimple : IStartCommandService
             // 重新检测容器引擎
             containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
             
-            if (containerEngineInfo.Type == ContainerEngineType.None)
+            if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
             {
                 // 尝试安装容器引擎
                 var installResult = await _containerEngineManagementService.InstallContainerEngineAsync();
@@ -252,7 +310,7 @@ public class StartCommandServiceSimple : IStartCommandService
                 
                 // 重新检测
                 containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
-                if (containerEngineInfo.Type == ContainerEngineType.None)
+                if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
                 {
                     return StartCommandResult.Failure("容器引擎安装后仍无法检测到，请手动检查");
                 }
@@ -279,7 +337,7 @@ public class StartCommandServiceSimple : IStartCommandService
                 }
                 
                 // 询问用户是否要应用推荐的端口更改
-                var applyPortChanges = _consoleUIService.ShowConfirmation("是否应用推荐的端口更改？");
+                var applyPortChanges = await ConfirmAsync("是否应用推荐的端口更改？");
                 if (!applyPortChanges)
                 {
                     return StartCommandResult.Failure("用户取消了启动，请检查端口配置后重试");
@@ -370,7 +428,7 @@ public class StartCommandServiceSimple : IStartCommandService
             // 重新检测容器引擎
             containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
             
-            if (containerEngineInfo.Type == ContainerEngineType.None)
+            if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
             {
                 // 尝试安装容器引擎
                 var installResult = await _containerEngineManagementService.InstallContainerEngineAsync();
@@ -381,7 +439,7 @@ public class StartCommandServiceSimple : IStartCommandService
                 
                 // 重新检测
                 containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
-                if (containerEngineInfo.Type == ContainerEngineType.None)
+                if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
                 {
                     return StartCommandResult.Failure("容器引擎安装后仍无法检测到，请手动检查");
                 }
@@ -408,7 +466,7 @@ public class StartCommandServiceSimple : IStartCommandService
                 }
                 
                 // 询问用户是否要应用推荐的端口更改
-                var applyPortChanges = _consoleUIService.ShowConfirmation("是否应用推荐的端口更改？");
+                var applyPortChanges = await ConfirmAsync("是否应用推荐的端口更改？");
                 if (!applyPortChanges)
                 {
                     return StartCommandResult.Failure("用户取消了构建，请检查端口配置后重试");
@@ -430,7 +488,7 @@ public class StartCommandServiceSimple : IStartCommandService
             }
 
             // 显示环境选择
-            var environment = _consoleUIService.ShowEnvironmentSelection();
+            var environment = await SelectEnvironmentAsync();
             if (environment == null)
             {
                 return StartCommandResult.Failure("用户取消了环境选择");
@@ -495,7 +553,7 @@ public class StartCommandServiceSimple : IStartCommandService
             // 重新检测容器引擎
             containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
             
-            if (containerEngineInfo.Type == ContainerEngineType.None)
+            if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
             {
                 // 尝试安装容器引擎
                 var installResult = await _containerEngineManagementService.InstallContainerEngineAsync();
@@ -506,7 +564,7 @@ public class StartCommandServiceSimple : IStartCommandService
                 
                 // 重新检测
                 containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
-                if (containerEngineInfo.Type == ContainerEngineType.None)
+                if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
                 {
                     return StartCommandResult.Failure("容器引擎安装后仍无法检测到，请手动检查");
                 }
@@ -532,8 +590,20 @@ public class StartCommandServiceSimple : IStartCommandService
 
     private async Task<StartCommandResult> HandleTemplateSelectionAsync(string templateName, string? envType, CancellationToken cancellationToken)
     {
-        // 显示模板工作流程选择
-        var workflowType = _consoleUIService.ShowTemplateWorkflowSelection();
+        TemplateWorkflowType workflowType;
+        if (_interactionPolicy.TemplateWorkflow.HasValue)
+        {
+            workflowType = _interactionPolicy.TemplateWorkflow.Value;
+        }
+        else if (_interactionPolicy.CanPrompt)
+        {
+            workflowType = _consoleUIService.ShowTemplateWorkflowSelection();
+        }
+        else
+        {
+            _consoleUIService.ShowError("非交互模式下启动模板必须指定 --workflow editable 或 build");
+            return StartCommandResult.Failure("非交互模式缺少 --workflow 参数");
+        }
         
         return await StartFromTemplateAsync(templateName, envType, workflowType, cancellationToken);
     }
@@ -593,7 +663,7 @@ public class StartCommandServiceSimple : IStartCommandService
         _consoleUIService.ShowSuccess("✅ 模板复制完成");
 
         // 显示环境选择
-        var environment = _consoleUIService.ShowEnvironmentSelection();
+        var environment = await SelectEnvironmentAsync();
         if (environment == null)
         {
             return StartCommandResult.Failure("用户取消了环境选择");
@@ -648,7 +718,7 @@ public class StartCommandServiceSimple : IStartCommandService
                 }
                 
                 // 询问用户是否要应用推荐的端口更改
-                var applyPortChanges = _consoleUIService.ShowConfirmation("是否应用推荐的端口更改？");
+                var applyPortChanges = await ConfirmAsync("是否应用推荐的端口更改？");
                 if (!applyPortChanges)
                 {
                     return StartCommandResult.Failure("用户取消了构建，请检查端口配置后重试");
@@ -745,7 +815,7 @@ public class StartCommandServiceSimple : IStartCommandService
                     _consoleUIService.ShowInfo($"  📌 {portVar}: 建议更改为端口 {newPort}");
                 }
                 
-                var applyPortChanges = _consoleUIService.ShowConfirmation("是否应用推荐的端口更改？");
+                var applyPortChanges = await ConfirmAsync("是否应用推荐的端口更改？");
                 if (!applyPortChanges)
                 {
                     return StartCommandResult.Failure("用户取消了构建，请检查端口配置后重试");
@@ -877,47 +947,32 @@ public class StartCommandServiceSimple : IStartCommandService
     {
         try
         {
-            // 在执行容器命令前，再次检查容器引擎是否可用
-            _consoleUIService.ShowInfo("🔍 再次检查容器引擎...");
-            var containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
-            
-            // 检查是否需要重新安装（例如brew安装的情况）
-            if (!await _containerEngineManagementService.CheckAndHandlePodmanReinstallationAsync())
+            var inspectResult = await _processRunner.RunAsync(
+                engine,
+                $"inspect --format \"{{{{.State.Status}}}}\" {containerName}",
+                cancellationToken);
+            var containerState = inspectResult.IsSuccess
+                ? inspectResult.StandardOutput.Trim()
+                : string.Empty;
+
+            if (string.Equals(containerState, "running", StringComparison.OrdinalIgnoreCase))
             {
-                _consoleUIService.ShowError("❌ Podman重新安装失败");
-                return false;
+                _consoleUIService.ShowInfo($"♻️  容器已在运行，直接复用: {containerName}");
+                return true;
             }
-            
-            // 重新检测容器引擎
-            containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
-            
-            if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
+
+            if (containerState is "exited" or "created" or "stopped")
             {
-                // 尝试安装容器引擎
-                var installResult = await _containerEngineManagementService.InstallContainerEngineAsync();
-                if (!installResult)
-                {
-                    _consoleUIService.ShowError("❌ 未检测到可用的容器引擎，且自动安装失败");
-                    return false;
-                }
-                
-                // 重新检测
-                containerEngineInfo = await _containerEngineManagementService.CheckAndHandleContainerEngineAsync();
-                if (containerEngineInfo.Type == ContainerEngineType.None || !containerEngineInfo.IsAvailable)
-                {
-                    _consoleUIService.ShowError("❌ 容器引擎安装后仍无法检测到，请手动检查");
-                    return false;
-                }
+                return await StartExistingContainerAsync(containerName, engine, cancellationToken);
             }
-            
-            // 确保使用正确的引擎名称
-            var engineName = containerEngineInfo.Type == ContainerEngineType.Podman ? "podman" : "docker";
-            _consoleUIService.ShowInfo($"🚀 使用容器引擎: {engineName}");
+
+            _consoleUIService.ShowInfo($"🚀 使用容器引擎: {engine}");
+            _consoleUIService.ShowInfo("🔨 容器不存在或状态未知，执行构建并启动");
 
             // 使用compose文件构建并启动容器
             var startInfo = new ProcessStartInfo
             {
-                FileName = engineName,
+                FileName = engine,
                 Arguments = $"compose up -d --build",
                 WorkingDirectory = Path.Combine(ImagesDir, imageName),
                 RedirectStandardOutput = true,
@@ -970,7 +1025,7 @@ public class StartCommandServiceSimple : IStartCommandService
             var imageName = Path.GetFileName(imageDir);
             
             // 环境类型过滤
-            if (envType != "unknown" && !imageName.StartsWith($"{envType}-"))
+            if (envType != "unknown" && !imageName.StartsWith($"{envType}-", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -1006,7 +1061,7 @@ public class StartCommandServiceSimple : IStartCommandService
             var configName = Path.GetFileName(configDir);
             
             // 环境类型过滤
-            if (envType != "unknown" && !configName.StartsWith($"{envType}-"))
+            if (envType != "unknown" && !configName.StartsWith($"{envType}-", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -1038,7 +1093,7 @@ public class StartCommandServiceSimple : IStartCommandService
                 var templateName = Path.GetFileName(templateDir);
                 
                 // 环境类型过滤
-                if (envType != "unknown" && !templateName.StartsWith($"{envType}-"))
+                if (envType != "unknown" && !templateName.StartsWith($"{envType}-", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -1060,6 +1115,38 @@ public class StartCommandServiceSimple : IStartCommandService
         return options;
     }
 
+    private Task<EnvironmentType?> SelectEnvironmentAsync()
+    {
+        if (_interactionPolicy.PreferredEnvironment.HasValue)
+        {
+            return Task.FromResult<EnvironmentType?>(_interactionPolicy.PreferredEnvironment.Value);
+        }
+
+        if (!_interactionPolicy.CanPrompt)
+        {
+            _consoleUIService.ShowError("非交互模式下必须指定 --environment dev、test 或 prod");
+            return Task.FromResult<EnvironmentType?>(null);
+        }
+
+        return Task.FromResult<EnvironmentType?>(_consoleUIService.ShowEnvironmentSelection());
+    }
+
+    private Task<bool> ConfirmAsync(string message)
+    {
+        if (_interactionPolicy.AssumeYes)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (!_interactionPolicy.CanPrompt)
+        {
+            _consoleUIService.ShowError("非交互模式下需要 --yes 才能确认此操作");
+            return Task.FromResult(false);
+        }
+
+        return Task.FromResult(_consoleUIService.ShowConfirmation(message));
+    }
+
     /// <summary>
     /// 启动已存在的容器
     /// </summary>
@@ -1068,28 +1155,16 @@ public class StartCommandServiceSimple : IStartCommandService
         try
         {
             _consoleUIService.ShowInfo($"🚀 启动现有容器: {containerName}");
-            
-            using var process = new Process();
-            process.StartInfo.FileName = engine;
-            process.StartInfo.Arguments = $"start {containerName}";
-            process.StartInfo.UseShellExecute = false;
-            process.StartInfo.RedirectStandardOutput = true;
-            process.StartInfo.RedirectStandardError = true;
 
-            process.Start();
-            await process.WaitForExitAsync(cancellationToken);
-
-            if (process.ExitCode == 0)
+            var result = await _processRunner.RunAsync(engine, $"start {containerName}", cancellationToken);
+            if (result.IsSuccess)
             {
                 _consoleUIService.ShowSuccess($"✅ 容器已启动: {containerName}");
                 return true;
             }
-            else
-            {
-                var error = await process.StandardError.ReadToEndAsync();
-                _consoleUIService.ShowError($"❌ 启动容器失败: {error}");
-                return false;
-            }
+
+            _consoleUIService.ShowError($"❌ 启动容器失败: {result.StandardError}");
+            return false;
         }
         catch (Exception ex)
         {

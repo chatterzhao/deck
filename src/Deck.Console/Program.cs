@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Deck.Console.Commands;
 using Deck.Core.Interfaces;
+using Deck.Core.Models;
 using Deck.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -96,13 +97,116 @@ static RootCommand CreateRootCommand(IServiceProvider services)
 static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
 {
     // 添加 start 命令
-    var startEnvTypeOpt = new Option<string?>("--env-type") { Description = "环境类型 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var startEnvTypeArg = new Argument<string?>("env-type") { Description = "环境类型前缀 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var startEnvTypeOpt = new Option<string?>("--env-type") { Description = "环境类型前缀 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var startEngineOption = new Option<string?>("--engine") { Description = "容器引擎: auto、kiri、podman、docker", Arity = ArgumentArity.ZeroOrOne };
+    var startTargetOption = new Option<string?>("--target") { Description = "直接目标: image:名称、config:名称、template:名称", Arity = ArgumentArity.ZeroOrOne };
+    var startWorkflowOption = new Option<string?>("--workflow") { Description = "模板流程: editable 或 build", Arity = ArgumentArity.ZeroOrOne };
+    var startEnvironmentOption = new Option<string?>("--environment") { Description = "部署环境: dev、test 或 prod", Arity = ArgumentArity.ZeroOrOne };
+    var startYesOption = new Option<bool>("--yes") { Description = "跳过安装确认，适用于 AI/CI" };
+    var startNonInteractiveOption = new Option<bool>("--no-interactive") { Description = "禁止交互，不满足条件时立即失败" };
     var startCommand = new Command("start", "智能启动开发环境")
     {
-        startEnvTypeOpt
+        startEnvTypeArg,
+        startEnvTypeOpt,
+        startEngineOption,
+        startTargetOption,
+        startWorkflowOption,
+        startEnvironmentOption,
+        startYesOption,
+        startNonInteractiveOption
     };
-    startCommand.SetHandler(async (string? envType) =>
+    startCommand.SetHandler(async (
+        string? positionalEnvType,
+        string? optionEnvType,
+        string? engine,
+        string? target,
+        string? workflow,
+        string? environment,
+        bool yes,
+        bool noInteractive) =>
     {
+        var interactionPolicy = services.GetRequiredService<IUserInteractionPolicy>();
+        var normalizedEngine = engine?.Trim().ToLowerInvariant();
+        if (normalizedEngine is not (null or "auto" or "kiri" or "podman" or "docker"))
+        {
+            services.GetRequiredService<IConsoleDisplay>().ShowError("--engine 仅支持 auto、kiri、podman、docker");
+            Environment.Exit(1);
+            return;
+        }
+
+        interactionPolicy.PreferredEngine = normalizedEngine == "auto" ? null : normalizedEngine;
+        interactionPolicy.AssumeYes = yes;
+        interactionPolicy.NonInteractive = noInteractive;
+        interactionPolicy.TargetType = null;
+        interactionPolicy.TargetName = null;
+        interactionPolicy.TemplateWorkflow = null;
+        interactionPolicy.PreferredEnvironment = null;
+
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            var targetParts = target.Split(':', 2);
+            if (targetParts.Length != 2 || string.IsNullOrWhiteSpace(targetParts[1]))
+            {
+                services.GetRequiredService<IConsoleDisplay>().ShowError("--target 格式应为 image:名称、config:名称 或 template:名称");
+                Environment.Exit(1);
+                return;
+            }
+
+            interactionPolicy.TargetType = targetParts[0].ToLowerInvariant() switch
+            {
+                "image" => OptionType.Image,
+                "config" => OptionType.Config,
+                "template" => OptionType.Template,
+                _ => null
+            };
+
+            if (interactionPolicy.TargetType == null)
+            {
+                services.GetRequiredService<IConsoleDisplay>().ShowError("--target 类型仅支持 image、config、template");
+                Environment.Exit(1);
+                return;
+            }
+
+            interactionPolicy.TargetName = targetParts[1].Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(workflow))
+        {
+            interactionPolicy.TemplateWorkflow = workflow.ToLowerInvariant() switch
+            {
+                "editable" => TemplateWorkflowType.CreateEditableConfig,
+                "build" => TemplateWorkflowType.DirectBuildAndStart,
+                _ => null
+            };
+
+            if (interactionPolicy.TemplateWorkflow == null)
+            {
+                services.GetRequiredService<IConsoleDisplay>().ShowError("--workflow 仅支持 editable 或 build");
+                Environment.Exit(1);
+                return;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(environment))
+        {
+            interactionPolicy.PreferredEnvironment = environment.ToLowerInvariant() switch
+            {
+                "dev" or "development" => EnvironmentType.Development,
+                "test" => EnvironmentType.Test,
+                "prod" or "production" => EnvironmentType.Production,
+                _ => null
+            };
+
+            if (interactionPolicy.PreferredEnvironment == null)
+            {
+                services.GetRequiredService<IConsoleDisplay>().ShowError("--environment 仅支持 dev、test、prod");
+                Environment.Exit(1);
+                return;
+            }
+        }
+
+        var envType = optionEnvType ?? positionalEnvType;
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Start");
         
         var consoleDisplay = services.GetRequiredService<IConsoleDisplay>();
@@ -126,7 +230,7 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         {
             Environment.Exit(1);
         }
-    }, startEnvTypeOpt);
+    }, startEnvTypeArg, startEnvTypeOpt, startEngineOption, startTargetOption, startWorkflowOption, startEnvironmentOption, startYesOption, startNonInteractiveOption);
     rootCommand.AddCommand(startCommand);
     
     // 添加 stop 命令
@@ -230,8 +334,9 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         var loggingService = services.GetRequiredService<ILoggingService>();
         var directoryManagement = services.GetRequiredService<IDirectoryManagementService>();
         var containerService = services.GetRequiredService<IContainerService>(); // 添加容器服务依赖
+        var containerEngineFactory = services.GetRequiredService<IContainerEngineFactory>();
         
-        var command = new ShellCommand(consoleDisplay, interactiveSelection, loggingService, directoryManagement, containerService);
+        var command = new ShellCommand(consoleDisplay, interactiveSelection, loggingService, directoryManagement, containerService, containerEngineFactory);
         var success = await command.ExecuteAsync(imageName);
         
         if (!success)
@@ -302,29 +407,33 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
     rootCommand.AddCommand(cleanCommand);
     
     // 添加 install 命令
-    var installComponentArg = new Argument<string>("component") { Description = "要安装的组件 (如: podman)" };
+    var installComponentArg = new Argument<string>("component") { Description = "要安装的组件: kiri、podman、docker 或 auto" };
+    var installYesOption = new Option<bool>("--yes") { Description = "跳过安装确认，适用于 AI/CI" };
+    var installNonInteractiveOption = new Option<bool>("--no-interactive") { Description = "禁止交互，不满足条件时立即失败" };
     var installCommand = new Command("install", "安装系统组件")
     {
-        installComponentArg
+        installComponentArg,
+        installYesOption,
+        installNonInteractiveOption
     };
-    installCommand.SetHandler(async (string component) =>
+    installCommand.SetHandler(async (string component, bool yes, bool noInteractive) =>
     {
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Install");
         logger.LogInformation("Install command called with component: {Component}", component);
         
         var consoleDisplay = services.GetRequiredService<IConsoleDisplay>();
-        var systemDetectionService = services.GetRequiredService<ISystemDetectionService>();
-        var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
+        var containerEngineManagement = services.GetRequiredService<IContainerEngineManagementService>();
+        var interactionPolicy = services.GetRequiredService<IUserInteractionPolicy>();
         var loggingService = services.GetRequiredService<ILoggingService>();
         
-        var command = new InstallCommand(consoleDisplay, systemDetectionService, interactiveSelection, loggingService);
-        var success = await command.ExecuteAsync(component);
+        var command = new InstallCommand(consoleDisplay, containerEngineManagement, interactionPolicy, loggingService);
+        var success = await command.ExecuteAsync(component, yes, noInteractive);
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    }, installComponentArg);
+    }, installComponentArg, installYesOption, installNonInteractiveOption);
     rootCommand.AddCommand(installCommand);
     
     // 添加 ps 命令
@@ -576,11 +685,15 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
     customCommand.AddCommand(editCommand);
     
     // custom clean 子命令
-    var cleanCommand = new Command("clean", "清理自定义配置");
-    cleanCommand.SetHandler(async () =>
+    var customCleanConfigNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var cleanCommand = new Command("clean", "清理自定义配置")
+    {
+        customCleanConfigNameArg
+    };
+    cleanCommand.SetHandler(async (string? configName) =>
     {
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Custom.Clean");
-        logger.LogInformation("Custom clean command called");
+        logger.LogInformation("Custom clean command called with config-name: {ConfigName}", configName ?? "interactive-select");
         
         var consoleDisplay = services.GetRequiredService<IConsoleDisplay>();
         var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
@@ -589,13 +702,13 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
         var loggingService = services.GetRequiredService<ILoggingService>();
         
         var command = new CustomCommand(consoleDisplay, interactiveSelection, directoryManagement, fileSystem, loggingService);
-        var success = await command.ExecuteCleanAsync();
+        var success = await command.ExecuteCleanAsync(configName);
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    });
+    }, customCleanConfigNameArg);
     customCommand.AddCommand(cleanCommand);
     
     rootCommand.AddCommand(customCommand);
