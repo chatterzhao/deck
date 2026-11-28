@@ -1,19 +1,43 @@
 # Deck
 
-Deck（/dɛk/ "代克" [GitHub](https://github.com/chatterzhao/deck/releases) | [Gitee](https://gitee.com/zhaoquan/deck/releases/) ）是搭建容器化开发或生产环境的命令行工具，一个 `deck start` 命令自动尝试安装 podman 或 docker 并启动、根据 deck 官方模板快速构建镜像和启动容器，减少摩擦，助力容器化开发或生产快速起步。
+**Deck 是一个容器环境配置编排 CLI：它把模板、自定义配置和构建快照转成可复现的 Kiri、Podman 或 Docker 开发/生产环境。**
 
-使用 Deck 您主要需要管理配置文档，管理文档化，配置兼容 podman-compose 和 docker-compose，假如不使用 Deck 您的配置仍然有价值，或者您之前可用的配置，可以轻松迁移到 Deck ，让您专注于业务开发而非环境配置。
+它解决的是手工复制 Dockerfile / Compose、环境参数漂移、容器与配置对不上、团队无法复用环境的问题。你仍然得到标准的 Dockerfile、Compose 和 `.env`；即使不再使用 Deck，这些配置也能直接被容器引擎使用。
 
-Deck .NET 版基于 .NET 9 构建，AOT，跨平台原生性能，支持 Windows、macOS 和 Linux 平台。
+## Deck 负责什么
 
-## Deck 主要特性
+- 管理 `.deck/templates → .deck/custom → .deck/images` 三层配置生命周期。
+- 同步团队模板、生成可编辑配置、保存可追溯的构建快照。
+- 检测、引导安装并调用 Kiri / Podman / Docker。
+- 编排构建、启动、停止、日志、Shell、端口和统一清理。
+- 让交互式使用和 AI/CI 无人值守使用共享同一套配置。
 
-- **自动安装** - 自动尝试安装 podman 或 docker 并启动
-- **模板复用** - 通过仓库维护模板文件，需要搭建环境时一个命令构建出一样的环境
-- **快速起步** - 从零到运行开发环境，只需一个 deck start 命令
-- **跨平台** - 本工具支持 Windows、macOS 和 Linux 平台使用
-- **原生性能** - 本工具 AOT 编译，启动迅速，低资源占用
-- **易扩展** - 支持自定义模板和项目特定配置，模板与工具可独立维护
+## Deck 不负责什么
+
+- 不实现容器引擎、Linux VM、镜像仓库或容器运行时。
+- 不管理业务源码，也不替业务决定运行逻辑。
+- 不把配置锁定在 Deck 中；生成物保持标准、可迁移。
+
+## 架构
+
+[打开交互式架构图](architecture.html)：查看 Deck 的管理边界，以及 Kiri、Podman、Docker 在运行时层的位置。
+
+## 最快上手
+
+安装 Deck 后，在宿主机项目根目录执行：
+
+```bash
+mkdir my-project
+cd my-project
+deck start nodejs
+```
+
+Deck 会初始化 `.deck`、同步模板、选择环境、处理端口与项目名称，然后构建并启动容器。无人值守场景可直接指定目标：
+
+```bash
+deck start --engine kiri --target template:nodejs-default \
+  --workflow build --environment dev --yes --no-interactive
+```
 
 ## 快速开始
 
@@ -95,44 +119,36 @@ your-project/
 - images 目录存放您基于 templates 或 custom 目录里某个配置构建镜像的配置。为了方便您与镜像或容器进行对照，知道当前镜像或容器的构建配置是什么，除 .env 里的运行时变量可修改外（运行时变量，每次启动容器会读取。建议开发或测试可这样直接修改，标准操作应该是 custom 修改好一个配置，构建后，images 不做任何修改，永远与构建后的镜像或容器能对应上）。假如您自定义的某个配置，当您构建镜像等测试没有问题，可以复制到 templates 目录，然后提交到 github 仓库，之后执行 deck start 将会自动从仓库获取到，这也是您内部团队共用模板的方式。`.deck/images` 目录建议参与 git 跟踪，因为这是最终与您镜像和容器对应对配置。注：如果您仅仅想通过文本与团队进行分享而不是镜像文件，请禁止在容器内部手工修改配置版本，比如 dotnet8 -> dotnet9 等，否则您别人用您的配置拉取的镜像，运行您的项目可能与您的不一致。
 - config.json 用于存放配置模板的链接。如果您想更换模板为您自己的仓库，您需要修改链接，否则不需要修改
 
-### deck 其他命令
-> 可使用 podman 相关命令代替，本工具主要解决的是 start 命令相关的功能
+### 命令价值对照表
 
-```bash
-# 查看帮助
-deck --help
-deck <command> --help             # 如 deck stat --help
-# 系统管理
-deck doctor                       # 系统诊断
-deck registry test                # 测试国内 Docker Hub 镜像源
-deck registry status              # 查看项目与 Kiri 镜像源
-deck registry configure [mirror]  # 配置国内容器镜像源
-deck clean                        # 智能清理（三层配置选择：Images/Custom/Templates）
+下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。
 
-# 环境管理
-deck stop [CONTAINER-NAME/ID]     # 停止指定容器（无容器ID时显示交互式列表，可以输入序号选择）
-deck restart [CONTAINER-NAME/ID]  # 重启指定容器（无容器ID时显示交互式列表，可以输入序号选择）
-deck logs [CONTAINER-NAME/ID] [-f] # 查看容器日志（无容器ID时显示交互式列表，可以输入序号选择）
-deck shell [CONTAINER-NAME/ID]    # 进入容器shell（无容器ID时显示交互式列表）
-deck ps                           # 显示当前项目相关容器
-deck rm [CONTAINER-NAME/ID]       # 删除容器（无容器ID时显示交互式列表，可以输入序号选择）
-
-# 配置管理
-# 镜像三层管理（优化：统一管理Deck配置+Podman镜像+容器）
-deck images list                  # 分类列出（类似start 列出可选环境那种效果）：images 目录的所有目录的目录名+Podman与这些目录名相同的镜像+与这些目录名相同的容器
-deck images clean                 # 三层统一清理（列出所有可选的images目录的目录名，输入需要清理的序号，让用户输入y/n 确认，一次性清理与目录名相同的容器，镜像，配置目录）
-deck images info [TARGET]         # 显示详细信息（无target时三层交互式选择）
-deck images help                  # 显示 images 命令的说明
-
-# 自定义配置管理
-deck custom list                  # 列出custom目录下所有配置目录的目录名(等价 ls)
-deck custom clean                 # 清理自定义配置目录（交互式选择,，可以输入序号选择）
-
-# 模板管理
-deck templates list               # 列出templates 目录下的目录的目录名（也就时配置名）
-deck templates update             # 从仓库更新模板（覆盖式）
-deck templates clean              # 提示使用update替代（templates每次start自动覆盖，所以清理意义不大）
-```
+| Deck 命令 | 等效引擎命令或组合 | Deck 额外生成 / 负责 | 直接用引擎时 Deck 不知道什么 |
+|---|---|---|---|
+| `deck start` | `<engine> compose up -d --build` | 同步模板、选择配置、生成 Images 快照、更新 `.env`/Compose、处理端口和项目名、复用已有容器 | 当前目录对应哪个 Deck 配置、历史构建和环境类型 |
+| `deck stop` | `<engine> stop <name/id>` | 从镜像名解析真实容器，支持交互选择 | 镜像、配置目录与容器的对应关系 |
+| `deck restart` | `<engine> restart <name/id>` | 同上，并保持项目上下文 | 容器是否由当前 Deck 项目创建 |
+| `deck logs [-f]` | `<engine> logs [-f] <name/id>` | 解析真实容器名，支持项目内选择 | 日志属于哪个 Images 快照 |
+| `deck shell` | `<engine> exec -it <name/id> bash` | 自动选择引擎并解析容器 | 配置与运行容器的映射 |
+| `deck ps` | `<engine> ps -a` | 按当前项目过滤并关联 Images/Custom/Templates | 哪些容器属于当前项目 |
+| `deck rm` | `<engine> rm [-f] <name/id>` | 项目内选择、确认和资源关联检查 | 删除后 `.deck` 配置是否应同步清理 |
+| `deck images list` | `<engine> images` + `<engine> ps -a` + 读取 `.deck/images` | 统一展示配置、镜像、容器及缺失关系 | 镜像/容器对应哪份构建配置 |
+| `deck images info` | `<engine> inspect` + 读取 `.env`/Compose/元数据 | 汇总配置、文件系统和运行状态 | 配置快照与引擎资源的完整关系 |
+| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 三层同步清理、生产容器保护、确认 | 哪些资源可以安全一起删除 |
+| `deck clean` | 上述清理命令的组合 | 在 Images/Custom/Templates 间统一选择 | 用户真正想清理哪一层 |
+| `deck custom list` | 列出 `.deck/custom` | 提供 Deck 配置视图 | 目录是否有完整 Dockerfile/Compose/.env |
+| `deck custom create` | 复制模板 + 修改 `PROJECT_NAME` | 模板筛选、名称校验、防覆盖 | 新配置来自哪个模板 |
+| `deck custom edit` | 打开配置文件 | 显示配置路径和关键文件完整性 | 当前配置是否可构建 |
+| `deck custom clean` | 删除 `.deck/custom/<name>` | 二次确认和路径安全校验 | 目录是否位于 Deck 管理边界内 |
+| `deck templates list` | 列出 `.deck/templates` | 提供可用模板视图 | 模板来源和可用性 |
+| `deck templates update` | `git clone/pull` 模板仓库 | 按 `.deck/config.json` 同步并覆盖模板 | 远程模板仓库、分支和缓存策略 |
+| `deck templates config` | 读取 `.deck/config.json` | 展示 Deck 模板配置 | 配置来源和合并规则 |
+| `deck templates sync` | 等同 update（当前为预留入口） | 保留同步命令入口 | 当前版本尚未实现独立同步逻辑 |
+| `deck templates clean` | 无直接等价命令 | 提示用 update 覆盖，而非无意义删除 | 模板会自动同步覆盖 |
+| `deck doctor` | `<engine> info` + 磁盘/网络/工具检查 | 检查 `.deck`、引擎、Compose、空间和模板仓库 | 当前项目是否具备完整运行条件 |
+| `deck install <kiri\|podman\|docker\|auto>` | Homebrew / WinGet / APT 等安装命令 | 检测系统、选择引擎、安装并初始化 context/machine | 应该安装哪个引擎以及如何接入 Deck |
+| `deck registry test/status/configure` | 编辑 `daemon.json` 等配置 | 实测国内源、写 Kiri 配置、更新项目首选源 | 哪个镜像源当前可用、模板应使用哪个前缀 |
+| `deck --help` / `deck <command> --help` | `<engine> --help` | 查看 Deck 的参数和交互契约 | Deck 特有的配置与生命周期选项 |
 
 ## 📚 使用指南
 
