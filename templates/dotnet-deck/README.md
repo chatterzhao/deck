@@ -202,7 +202,7 @@ VS Code提供了完整的调试支持：
 | 环境变量 | 默认值 | 描述 |
 |---------|--------|------|
 | `UBUNTU_VERSION` | 22.04 | Ubuntu 版本 |
-| `DOTNET_VERSION` | 9.0 | .NET 版本 |
+| `DOTNET_VERSION` | 10.0 | .NET 版本 |
 | `DEPENDENCIES` | curl git wget build-essential ca-certificates vim nano | 系统依赖包 |
 
 ### 运行时配置

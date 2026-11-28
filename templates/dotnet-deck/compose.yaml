@@ -9,8 +9,10 @@ services:
         DOCKER_REGISTRY: ${DOCKER_REGISTRY:-docker.m.daocloud.io}
         UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
         UBUNTU_NAME: ${UBUNTU_NAME:-2204}
-        DOTNET_VERSION: ${DOTNET_VERSION:-9.0}
-        DOTNET_VERSION_NAME: ${DOTNET_VERSION_NAME:-90}
+        DOTNET_VERSION: ${DOTNET_VERSION:-10.0}
+        DOTNET_VERSION_NAME: ${DOTNET_VERSION_NAME:-100}
+        DOTNET_MAJOR_VERSION: ${DOTNET_MAJOR_VERSION:-10}
+        DOTNET_SDK_VERSION: ${DOTNET_SDK_VERSION:-}
         DEPENDENCIES: ${DEPENDENCIES:-"curl git wget build-essential ca-certificates vim nano"}
         INSTALL_ANDROID_SUPPORT: ${INSTALL_ANDROID_SUPPORT:-false}
         INSTALL_WASM_TOOLS: ${INSTALL_WASM_TOOLS:-true}
@@ -22,7 +24,7 @@ services:
         INSTALL_DOTNET_OUTDATED: ${INSTALL_DOTNET_OUTDATED:-true}
         INSTALL_DOTNET_TRACE: ${INSTALL_DOTNET_TRACE:-true}
         INSTALL_DOTNET_SERVE: ${INSTALL_DOTNET_SERVE:-true}
-    image: localhost/deck-dev:${DOTNET_VERSION:-9.0}
+    image: localhost/deck-dev:${DOTNET_VERSION:-10.0}
     container_name: ${PROJECT_NAME:-deck}-dev
     hostname: ${PROJECT_NAME:-deck}-dev
     volumes:

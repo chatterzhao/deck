@@ -128,7 +128,7 @@ templates/
 ### 📄 文件说明
 
 #### 1. `.env`
-- 用于定义环境变量，分构建变量和运行时变量，如 `DOTNET_VERSION=9.0`、`WORKSPACE_PATH=/workspace`。
+- 用于定义环境变量，分构建变量和运行时变量，如 `DOTNET_VERSION=10.0`、`WORKSPACE_PATH=/workspace`。
 - 使用 `${VARIABLE:-default}` 语法在 [compose.yaml](/templates/dotnet/compose.yaml) 中引用。
 
 #### 2. [Dockerfile](/templates/dotnet/Dockerfile)
