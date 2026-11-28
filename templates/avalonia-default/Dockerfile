@@ -9,6 +9,8 @@ ARG AVALONIA_VERSION
 FROM localhost/dotnet${DOTNET_VERSION_NAME}:${DOTNET_VERSION} as avalonia_base
 
 # Define build arguments after FROM instruction to ensure they are in the correct scope
+ARG DOTNET_MAJOR_VERSION
+ARG AVALONIA_VERSION_NAME
 ARG DEPENDENCIES
 ARG INSTALL_AVALONIA_TEMPLATES
 ARG INSTALL_ANDROID_SUPPORT
@@ -93,10 +95,10 @@ RUN SCRIPT_NAME="avalonia${AVALONIA_VERSION_NAME}" && \
     echo 'echo "  dotnet publish -r osx-x64     - Build for macOS Intel"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'echo "  dotnet publish -r osx-arm64   - Build for macOS Apple Silicon"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'if [ -d "/opt/android-sdk" ]; then' >> /usr/local/bin/${SCRIPT_NAME} && \
-    echo '  echo ""; echo "📱 Mobile Platforms:"; echo "  dotnet publish -f net9.0-android  - Build for Android"' >> /usr/local/bin/${SCRIPT_NAME} && \
+    echo '  echo ""; echo "📱 Mobile Platforms:"; echo "  dotnet publish -f net'"${DOTNET_MAJOR_VERSION}"'.0-android  - Build for Android"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'fi' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'if dotnet workload list | grep -q "wasm-tools"; then' >> /usr/local/bin/${SCRIPT_NAME} && \
-    echo '  echo ""; echo "🌐 Web Platforms:"; echo "  dotnet publish -f net9.0-browser  - Build for Browser/WASM"' >> /usr/local/bin/${SCRIPT_NAME} && \
+    echo '  echo ""; echo "🌐 Web Platforms:"; echo "  dotnet publish -f net'"${DOTNET_MAJOR_VERSION}"'.0-browser  - Build for Browser/WASM"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo '  if command -v dotnet-serve &> /dev/null; then echo "  dotnet serve                      - Serve web app locally"; fi' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'fi' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'if dotnet new list | grep -q "avalonia"; then' >> /usr/local/bin/${SCRIPT_NAME} && \
@@ -119,7 +121,9 @@ EXPOSE 5000 9229
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:5000/health || dotnet --info > /dev/null || exit 1
 
-CMD ["/usr/local/bin/avalonia${AVALONIA_VERSION_NAME}", "bash"]
+# Expose the version name so the entrypoint resolves at runtime
+ENV AVALONIA_VERSION_NAME=${AVALONIA_VERSION_NAME}
+CMD /usr/local/bin/avalonia${AVALONIA_VERSION_NAME} bash
 
 # =============================================================================
 # Production Stage - 可选的生产环境 (注释掉，需要时可启用)
@@ -131,7 +135,7 @@ CMD ["/usr/local/bin/avalonia${AVALONIA_VERSION_NAME}", "bash"]
 # WORKDIR /app
 # 
 # # 只复制运行时需要的文件
-# COPY --from=development /workspace/bin/Release/net9.0/publish/ .
+# COPY --from=development /workspace/bin/Release/net10.0/publish/ .
 # 
 # # 设置生产环境变量
 # ENV DOTNET_ENVIRONMENT=Production
