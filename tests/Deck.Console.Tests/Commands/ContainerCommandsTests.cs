@@ -1,6 +1,7 @@
 using Deck.Console.Commands;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Services;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
@@ -19,6 +20,7 @@ public class ContainerCommandsTests
     private readonly Mock<ILogger> _mockLogger;
     private readonly Mock<IGlobalExceptionHandler> _mockGlobalExceptionHandler;
     private readonly Mock<IContainerService> _mockContainerService;
+    private readonly Mock<IContainerEngineFactory> _mockContainerEngineFactory;
 
     public ContainerCommandsTests()
     {
@@ -29,6 +31,10 @@ public class ContainerCommandsTests
         _mockLogger = new Mock<ILogger>();
         _mockGlobalExceptionHandler = new Mock<IGlobalExceptionHandler>();
         _mockContainerService = new Mock<IContainerService>();
+        _mockContainerEngineFactory = new Mock<IContainerEngineFactory>();
+        _mockContainerEngineFactory
+            .Setup(x => x.GetPreferredEngineAsync())
+            .ReturnsAsync((IContainerEngine?)null);
 
         _mockLoggingService
             .Setup(x => x.GetLogger(It.IsAny<string>()))
@@ -417,7 +423,8 @@ public class ContainerCommandsTests
             _mockInteractiveSelection.Object,
             _mockLoggingService.Object,
             _mockDirectoryManagement.Object,
-            _mockContainerService.Object
+            _mockContainerService.Object,
+            _mockContainerEngineFactory.Object
         );
 
         _mockDirectoryManagement
@@ -446,6 +453,7 @@ public class ContainerCommandsTests
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Shell"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.IsContainerRunningAsync(imageName), Times.Once);
+        _mockContainerEngineFactory.Verify(x => x.GetPreferredEngineAsync(), Times.Once);
     }
 
     [Fact]
@@ -458,7 +466,8 @@ public class ContainerCommandsTests
             _mockInteractiveSelection.Object,
             _mockLoggingService.Object,
             _mockDirectoryManagement.Object,
-            _mockContainerService.Object
+            _mockContainerService.Object,
+            _mockContainerEngineFactory.Object
         );
 
         _mockDirectoryManagement

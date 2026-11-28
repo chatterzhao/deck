@@ -230,8 +230,9 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         var loggingService = services.GetRequiredService<ILoggingService>();
         var directoryManagement = services.GetRequiredService<IDirectoryManagementService>();
         var containerService = services.GetRequiredService<IContainerService>(); // 添加容器服务依赖
+        var containerEngineFactory = services.GetRequiredService<IContainerEngineFactory>();
         
-        var command = new ShellCommand(consoleDisplay, interactiveSelection, loggingService, directoryManagement, containerService);
+        var command = new ShellCommand(consoleDisplay, interactiveSelection, loggingService, directoryManagement, containerService, containerEngineFactory);
         var success = await command.ExecuteAsync(imageName);
         
         if (!success)

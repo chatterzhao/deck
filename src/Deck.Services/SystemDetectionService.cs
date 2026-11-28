@@ -31,7 +31,7 @@ public class SystemDetectionService : ISystemDetectionService
             Version = GetSystemVersion(),
             IsWsl = await IsWslEnvironmentAsync(),
             AvailableMemoryMb = GetAvailableMemoryMb(),
-            AvailableDiskSpaceGb = GetAvailableDiskSpaceGb()
+            AvailableDiskSpaceGb = await GetAvailableDiskSpaceGbAsync()
         };
 
         _logger.LogInformation("系统检测完成: {OS} {Arch} {Version}, WSL: {IsWsl}", 
@@ -48,23 +48,6 @@ public class SystemDetectionService : ISystemDetectionService
         var podmanInfo = await CheckContainerEngineAsync(ContainerEngineType.Podman, "podman");
         if (podmanInfo.IsAvailable)
         {
-            // 检测podman-compose是否存在
-            var hasPodmanCompose = await IsToolAvailableAsync("podman-compose");
-            if (!hasPodmanCompose)
-            {
-                podmanInfo.IsAvailable = false;
-                podmanInfo.ErrorMessage = "检测到Podman但未找到podman-compose，请安装podman-compose";
-            }
-            return podmanInfo;
-        }
-
-        // 如果Podman存在但machine未运行，仍然返回Podman信息，让上层决定是否初始化
-        if (podmanInfo.Type == ContainerEngineType.Podman && !podmanInfo.IsAvailable && 
-            !string.IsNullOrEmpty(podmanInfo.ErrorMessage) && 
-            (podmanInfo.ErrorMessage.Contains("machine") || podmanInfo.ErrorMessage.Contains("connection refused")))
-        {
-            _logger.LogInformation("检测到Podman但machine未运行，返回Podman信息以便尝试初始化");
-            Console.WriteLine("🔧 [调试] 检测到Podman但machine未运行，返回Podman信息以便尝试初始化");
             return podmanInfo;
         }
 
@@ -72,13 +55,6 @@ public class SystemDetectionService : ISystemDetectionService
         var dockerInfo = await CheckContainerEngineAsync(ContainerEngineType.Docker, "docker");
         if (dockerInfo.IsAvailable)
         {
-            // 检测docker-compose是否存在
-            var hasDockerCompose = await IsToolAvailableAsync("docker-compose");
-            if (!hasDockerCompose)
-            {
-                dockerInfo.IsAvailable = false;
-                dockerInfo.ErrorMessage = "检测到Docker但未找到docker-compose，请安装docker-compose";
-            }
             return dockerInfo;
         }
 
@@ -262,13 +238,13 @@ public class SystemDetectionService : ISystemDetectionService
         });
 
         // 磁盘空间检查 (最少 10GB 推荐，参考 deck-shell)
-        var diskSpaceGb = GetAvailableDiskSpaceGb();
+        var diskSpaceGb = await GetAvailableDiskSpaceGbAsync();
         var diskRequiredGb = 10; // 10GB
         checks.Add(new RequirementCheck
         {
             Name = "可用磁盘空间",
             Passed = diskSpaceGb >= diskRequiredGb,
-            Description = $"当前可用磁盘空间: {diskSpaceGb}GB (推荐: {diskRequiredGb}GB)",
+            Description = $"当前可用磁盘空间: {diskSpaceGb:0.##}GB (推荐: {diskRequiredGb}GB)",
             Suggestion = diskSpaceGb < diskRequiredGb ? "建议至少有 10GB 可用磁盘空间用于镜像存储，容器构建等操作" : null
         });
 
@@ -399,32 +375,77 @@ public class SystemDetectionService : ISystemDetectionService
         }
     }
 
-    private static long GetAvailableDiskSpaceGb()
+    private async Task<double> GetAvailableDiskSpaceGbAsync()
     {
+        const double bytesPerGb = 1024d * 1024 * 1024;
+        string path;
+
         try
         {
-            var currentDir = Directory.GetCurrentDirectory();
-            var drive = new DriveInfo(Path.GetPathRoot(currentDir) ?? currentDir);
-            
-            if (drive.IsReady)
-            {
-                return drive.AvailableFreeSpace / (1024 * 1024 * 1024);
-            }
-            
-            // 如果驱动器不可用，尝试获取临时目录的驱动器
-            var tempPath = Path.GetTempPath();
-            var tempDrive = new DriveInfo(Path.GetPathRoot(tempPath) ?? tempPath);
-            
-            if (tempDrive.IsReady)
-            {
-                return tempDrive.AvailableFreeSpace / (1024 * 1024 * 1024);
-            }
-            
-            return 50; // 默认假设有50GB可用空间，避免测试失败
+            path = Directory.GetCurrentDirectory();
         }
         catch
         {
-            return 50; // 默认假设有50GB可用空间，避免测试失败
+            path = Path.GetTempPath();
+        }
+
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            try
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = "df",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                startInfo.ArgumentList.Add("-Pk");
+                startInfo.ArgumentList.Add(path);
+
+                using var process = Process.Start(startInfo);
+                if (process != null)
+                {
+                    var outputTask = process.StandardOutput.ReadToEndAsync();
+                    var errorTask = process.StandardError.ReadToEndAsync();
+                    await process.WaitForExitAsync();
+                    var output = await outputTask;
+                    var error = await errorTask;
+
+                    if (process.ExitCode == 0)
+                    {
+                        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                        if (lines.Length > 1)
+                        {
+                            var columns = lines[1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                            if (columns.Length >= 4 && long.TryParse(columns[3], out var availableKb))
+                            {
+                                return availableKb * 1024d / bytesPerGb;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _logger.LogWarning("df 检测磁盘空间失败: {Error}", error.Trim());
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "使用 df 检测磁盘空间失败，将尝试 DriveInfo");
+            }
+        }
+
+        try
+        {
+            var drive = new DriveInfo(Path.GetPathRoot(path) ?? path);
+            return drive.IsReady ? drive.AvailableFreeSpace / bytesPerGb : 0;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "检测磁盘空间失败");
+            return 0;
         }
     }
 
@@ -472,6 +493,22 @@ public class SystemDetectionService : ISystemDetectionService
                     }
                 }
 
+                if (!await IsCommandAvailableAsync(command, "compose", "version"))
+                {
+                    engineInfo.IsAvailable = false;
+                    engineInfo.ErrorMessage = type == ContainerEngineType.Podman
+                        ? "检测到 Podman，但 podman compose 不可用，请安装 podman-compose 或 docker-compose provider"
+                        : "检测到 Docker，但 docker compose 不可用，请安装 Docker Compose 插件";
+                }
+
+                if (engineInfo.IsAvailable &&
+                    type == ContainerEngineType.Docker &&
+                    !await IsCommandAvailableAsync(command, "info"))
+                {
+                    engineInfo.IsAvailable = false;
+                    engineInfo.ErrorMessage = "检测到 Docker CLI，但 Docker/Kiri 引擎未运行，请先启动 Docker Desktop 或 Kiri";
+                }
+
                 return engineInfo;
             }
 
@@ -486,7 +523,7 @@ public class SystemDetectionService : ISystemDetectionService
         {
             return new ContainerEngineInfo
             {
-                Type = type,
+                Type = ContainerEngineType.None,
                 IsAvailable = false,
                 ErrorMessage = ex.Message
             };
@@ -525,6 +562,44 @@ public class SystemDetectionService : ISystemDetectionService
         }
 
         return (connectedServices > 0, connectedServices);
+    }
+
+    private async Task<bool> IsCommandAvailableAsync(string fileName, params string[] arguments)
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = fileName,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            foreach (var argument in arguments)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+
+            using var process = Process.Start(startInfo);
+            if (process == null)
+            {
+                return false;
+            }
+
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            await outputTask;
+            await errorTask;
+
+            return process.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>
