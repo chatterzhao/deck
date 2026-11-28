@@ -9,10 +9,16 @@ using Xunit.Abstractions;
 
 namespace Deck.Services.Tests;
 
+[CollectionDefinition("DirectoryManagementWorkingDirectory", DisableParallelization = true)]
+public class DirectoryManagementWorkingDirectoryCollection
+{
+}
+
 /// <summary>
 /// DirectoryManagementService 单元测试
 /// 验证三层目录结构管理、权限控制、验证修复等核心功能
 /// </summary>
+[Collection("DirectoryManagementWorkingDirectory")]
 public class DirectoryManagementServiceTests : IDisposable
 {
     private readonly Mock<ILogger<DirectoryManagementService>> _mockLogger;
@@ -630,18 +636,21 @@ public class DirectoryManagementServiceTests : IDisposable
 /// <summary>
 /// DirectoryManagementService 集成测试
 /// 使用真实的文件系统进行测试，验证实际的目录操作
-/// 注意：此类测试在 CI 环境中可能不稳定，已标记为 Skip
+/// 注意：此类测试会修改进程当前目录，因此禁止与其他测试并行执行
 /// </summary>
 [Trait("Category", "Integration")]
+[Collection("DirectoryManagementWorkingDirectory")]
 public class DirectoryManagementServiceIntegrationTests : IDisposable
 {
     private readonly DirectoryManagementService _service;
     private readonly string _testDirectory;
+    private readonly string _originalWorkingDirectory;
     private readonly ITestOutputHelper _output;
 
     public DirectoryManagementServiceIntegrationTests(ITestOutputHelper output)
     {
         _output = output;
+        _originalWorkingDirectory = Directory.GetCurrentDirectory();
         
         // 创建真实的服务实例
         var logger = new Mock<ILogger<DirectoryManagementService>>().Object;
@@ -663,7 +672,7 @@ public class DirectoryManagementServiceIntegrationTests : IDisposable
     public void Dispose()
     {
         // 恢复原始工作目录
-        Environment.CurrentDirectory = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory(Directory.Exists(_originalWorkingDirectory) ? _originalWorkingDirectory : Path.GetTempPath());
         
         // 清理测试目录
         if (Directory.Exists(_testDirectory))

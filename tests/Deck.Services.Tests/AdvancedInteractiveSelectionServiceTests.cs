@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 
 namespace Deck.Services.Tests;
 
+[Collection("ConsoleDisplayTests")]
 public class AdvancedInteractiveSelectionServiceTests : IDisposable
 {
     private readonly Mock<IConsoleDisplay> _mockConsoleDisplay;

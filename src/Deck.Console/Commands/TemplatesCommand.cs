@@ -157,6 +157,22 @@ public class TemplatesCommand
                 var config = await _configurationService.GetConfigAsync();
                 if (config?.RemoteTemplates != null)
                 {
+                    // 显示配置来源信息
+                    var hasUserConfig = _configurationService.UserConfigExists();
+                    var hasProjectConfig = _configurationService.ConfigExists();
+
+                    _consoleDisplay.ShowInfo("📋 配置来源:");
+                    _consoleDisplay.ShowInfo($"   代码默认值");
+                    if (hasUserConfig)
+                    {
+                        _consoleDisplay.ShowSuccess($"   用户级配置: {_configurationService.GetUserConfigFilePath()}");
+                    }
+                    if (hasProjectConfig)
+                    {
+                        _consoleDisplay.ShowSuccess($"   项目级配置: {_configurationService.GetConfigFilePath()}");
+                    }
+                    _consoleDisplay.WriteLine();
+
                     _consoleDisplay.ShowSuccess($"📦 模板仓库: {config.RemoteTemplates.Repository}");
                     _consoleDisplay.ShowInfo($"🌲 分支: {config.RemoteTemplates.Branch}");
                     _consoleDisplay.ShowInfo($"🔄 自动更新: {(config.RemoteTemplates.AutoUpdate ? "开启" : "关闭")}");
