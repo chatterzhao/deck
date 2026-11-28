@@ -10,6 +10,37 @@ public class DeckConfig
     /// 远程模板仓库配置
     /// </summary>
     public RemoteTemplatesConfig RemoteTemplates { get; set; } = new();
+
+    /// <summary>
+    /// 容器镜像源配置
+    /// </summary>
+    public RegistryConfig Registry { get; set; } = new();
+}
+
+/// <summary>
+/// 容器镜像源配置
+/// </summary>
+public class RegistryConfig
+{
+    /// <summary>
+    /// 模板构建使用的基础镜像前缀
+    /// </summary>
+    public string PreferredMirror { get; set; } = "docker.m.daocloud.io";
+
+    /// <summary>
+    /// 候选镜像源，按优先级排序
+    /// </summary>
+    public List<string> Mirrors { get; set; } = new()
+    {
+        "docker.m.daocloud.io",
+        "docker.xuanyuan.me",
+        "docker.1ms.run"
+    };
+
+    /// <summary>
+    /// 是否允许在网络异常时自动选择可用镜像源
+    /// </summary>
+    public bool AutoOptimize { get; set; } = true;
 }
 
 /// <summary>

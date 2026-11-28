@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        DOCKER_REGISTRY: ${DOCKER_REGISTRY:-docker.1ms.run}
+        DOCKER_REGISTRY: ${DOCKER_REGISTRY:-docker.m.daocloud.io}
         UBUNTU_VERSION: ${UBUNTU_VERSION:-22.04}
         UBUNTU_NAME: ${UBUNTU_NAME:-2204}
         DOTNET_VERSION: ${DOTNET_VERSION:-9.0}

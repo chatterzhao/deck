@@ -104,6 +104,9 @@ deck --help
 deck <command> --help             # 如 deck stat --help
 # 系统管理
 deck doctor                       # 系统诊断
+deck registry test                # 测试国内 Docker Hub 镜像源
+deck registry status              # 查看项目与 Kiri 镜像源
+deck registry configure [mirror]  # 配置国内容器镜像源
 deck clean                        # 智能清理（三层配置选择：Images/Custom/Templates）
 
 # 环境管理

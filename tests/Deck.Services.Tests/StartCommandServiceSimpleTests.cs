@@ -113,6 +113,35 @@ public class StartCommandServiceSimpleTests : IDisposable
         _consoleUi.Verify(x => x.ShowInfo("🔨 容器不存在或状态未知，执行构建并启动"), Times.Never);
     }
 
+    [Fact]
+    public void RegistryPrefix_ShouldPreserveNonDockerHubRegistries()
+    {
+        InvokePrivateStatic<bool>("IsDockerHubRegistry", "mcr.microsoft.com").Should().BeFalse();
+        InvokePrivateStatic<bool>("IsDockerHubRegistry", "registry.example:5000").Should().BeFalse();
+        InvokePrivateStatic<bool>("IsDockerHubRegistry", "docker.io").Should().BeTrue();
+        InvokePrivateStatic<bool>("IsDockerHubRegistry", "docker.m.daocloud.io").Should().BeTrue();
+        InvokePrivateStatic<string>("NormalizeRegistryPrefix", "https://docker.m.daocloud.io/v2/")
+            .Should().Be("docker.m.daocloud.io");
+    }
+
+    [Fact]
+    public async Task ReadRegistryFromEnvFile_ShouldReadConfiguredValue()
+    {
+        var envPath = Path.Combine(_testDirectory, ".env");
+        await File.WriteAllTextAsync(envPath, "PROJECT_NAME=demo\nDOCKER_REGISTRY=mcr.microsoft.com\n");
+
+        InvokePrivateStatic<string>("ReadRegistryFromEnvFile", envPath).Should().Be("mcr.microsoft.com");
+    }
+
+    private static T InvokePrivateStatic<T>(string methodName, params object[] arguments)
+    {
+        var method = typeof(StartCommandServiceSimple).GetMethod(
+            methodName,
+            BindingFlags.NonPublic | BindingFlags.Static);
+        method.Should().NotBeNull();
+        return (T)method!.Invoke(null, arguments)!;
+    }
+
     private Task<bool> InvokeStartContainerAsync(string containerName)
     {
         var method = typeof(StartCommandServiceSimple).GetMethod(

@@ -240,6 +240,13 @@ public class ConfigurationService : IConfigurationService
             result.Warnings.Add($"缓存TTL格式可能无效: {config.RemoteTemplates.CacheTtl}，建议使用格式如 '24h', '1d', '30m'");
         }
 
+        if (!string.IsNullOrWhiteSpace(config.Registry?.PreferredMirror) &&
+            !IsValidRegistryMirror(config.Registry.PreferredMirror))
+        {
+            result.Errors.Add($"无效的镜像源: {config.Registry.PreferredMirror}");
+            result.IsValid = false;
+        }
+
         _logger.LogDebug("配置验证完成: Valid={IsValid}, Errors={ErrorCount}, Warnings={WarningCount}", 
             result.IsValid, result.Errors.Count, result.Warnings.Count);
 
@@ -306,6 +313,20 @@ public class ConfigurationService : IConfigurationService
     {
         var header = @"";
         return header + jsonContent;
+    }
+
+    private static bool IsValidRegistryMirror(string mirror)
+    {
+        var value = mirror.Trim();
+        if (!value.Contains("://", StringComparison.Ordinal))
+        {
+            value = "https://" + value;
+        }
+
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
+               !string.IsNullOrWhiteSpace(uri.Host) &&
+               string.IsNullOrEmpty(uri.UserInfo);
     }
 
     /// <summary>

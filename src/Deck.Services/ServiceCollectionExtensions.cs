@@ -14,6 +14,9 @@ public static class ServiceCollectionExtensions
         
         // 添加核心服务
         services.AddSingleton<IUserInteractionPolicy, UserInteractionPolicy>();
+        services.AddSingleton<IRegistryMirrorService>(provider => new RegistryMirrorService(
+            new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { UseProxy = false }),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryMirrorService>>()));
         services.AddSingleton<IConfigurationService, ConfigurationService>();
         services.AddSingleton<IConfigurationMerger, ConfigurationMerger>();
         services.AddSingleton<IConfigurationValidator, ConfigurationValidator>();

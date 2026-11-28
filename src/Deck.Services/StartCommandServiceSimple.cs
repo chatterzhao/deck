@@ -981,6 +981,17 @@ public class StartCommandServiceSimple : IStartCommandService
                 CreateNoWindow = true
             };
 
+            var deckConfig = await _configurationService.GetConfigAsync();
+            var configuredRegistry = NormalizeRegistryPrefix(deckConfig.Registry?.PreferredMirror);
+            var envRegistry = ReadRegistryFromEnvFile(Path.Combine(ImagesDir, imageName, ".env"));
+            var registryPrefix = string.IsNullOrEmpty(envRegistry) || IsDockerHubRegistry(envRegistry)
+                ? configuredRegistry
+                : envRegistry;
+            if (!string.IsNullOrEmpty(registryPrefix))
+            {
+                startInfo.Environment["DOCKER_REGISTRY"] = registryPrefix;
+            }
+
             using var process = new Process { StartInfo = startInfo };
             process.Start();
 
@@ -1113,6 +1124,50 @@ public class StartCommandServiceSimple : IStartCommandService
 
 
         return options;
+    }
+
+    private static string NormalizeRegistryPrefix(string? mirror)
+    {
+        if (string.IsNullOrWhiteSpace(mirror))
+        {
+            return string.Empty;
+        }
+
+        var value = mirror.Trim().TrimEnd('/');
+        if (value.Contains("://", StringComparison.Ordinal))
+        {
+            return Uri.TryCreate(value, UriKind.Absolute, out var uri) ? uri.Authority : string.Empty;
+        }
+
+        return value.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+    }
+
+    private static string ReadRegistryFromEnvFile(string envFilePath)
+    {
+        if (!File.Exists(envFilePath))
+        {
+            return string.Empty;
+        }
+
+        foreach (var line in File.ReadLines(envFilePath))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("DOCKER_REGISTRY=", StringComparison.OrdinalIgnoreCase))
+            {
+                return NormalizeRegistryPrefix(trimmed["DOCKER_REGISTRY=".Length..].Trim().Trim('"', '\''));
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private static bool IsDockerHubRegistry(string registry)
+    {
+        var host = registry.ToLowerInvariant();
+        return host is "docker.io" or "registry-1.docker.io" or "index.docker.io" ||
+               host.Contains("daocloud.io", StringComparison.Ordinal) ||
+               host.Contains("xuanyuan.me", StringComparison.Ordinal) ||
+               host.EndsWith("1ms.run", StringComparison.Ordinal);
     }
 
     private Task<EnvironmentType?> SelectEnvironmentAsync()

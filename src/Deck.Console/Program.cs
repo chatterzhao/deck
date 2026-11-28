@@ -435,6 +435,69 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         }
     }, installComponentArg, installYesOption, installNonInteractiveOption);
     rootCommand.AddCommand(installCommand);
+
+    // 添加 registry 命令
+    var registryCommand = new Command("registry", "测试和配置国内容器镜像源");
+
+    var registryTestCommand = new Command("test", "测试国内镜像源");
+    registryTestCommand.SetHandler(async () =>
+    {
+        var command = new RegistryCommand(
+            services.GetRequiredService<IConsoleDisplay>(),
+            services.GetRequiredService<IRegistryMirrorService>(),
+            services.GetRequiredService<IConfigurationService>(),
+            services.GetRequiredService<IInteractiveSelectionService>(),
+            services.GetRequiredService<IUserInteractionPolicy>(),
+            services.GetRequiredService<ILoggingService>());
+        if (!await command.ExecuteTestAsync())
+        {
+            Environment.Exit(1);
+        }
+    });
+    registryCommand.AddCommand(registryTestCommand);
+
+    var registryStatusCommand = new Command("status", "显示当前镜像源配置");
+    registryStatusCommand.SetHandler(async () =>
+    {
+        var command = new RegistryCommand(
+            services.GetRequiredService<IConsoleDisplay>(),
+            services.GetRequiredService<IRegistryMirrorService>(),
+            services.GetRequiredService<IConfigurationService>(),
+            services.GetRequiredService<IInteractiveSelectionService>(),
+            services.GetRequiredService<IUserInteractionPolicy>(),
+            services.GetRequiredService<ILoggingService>());
+        if (!await command.ExecuteStatusAsync())
+        {
+            Environment.Exit(1);
+        }
+    });
+    registryCommand.AddCommand(registryStatusCommand);
+
+    var registryMirrorArg = new Argument<string?>("mirror") { Description = "首选镜像源 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var registryYesOption = new Option<bool>("--yes") { Description = "自动选择最快可用源并跳过确认" };
+    var registryNonInteractiveOption = new Option<bool>("--no-interactive") { Description = "禁止交互" };
+    var registryConfigureCommand = new Command("configure", "配置 Kiri 和项目镜像源")
+    {
+        registryMirrorArg,
+        registryYesOption,
+        registryNonInteractiveOption
+    };
+    registryConfigureCommand.SetHandler(async (string? mirror, bool yes, bool noInteractive) =>
+    {
+        var command = new RegistryCommand(
+            services.GetRequiredService<IConsoleDisplay>(),
+            services.GetRequiredService<IRegistryMirrorService>(),
+            services.GetRequiredService<IConfigurationService>(),
+            services.GetRequiredService<IInteractiveSelectionService>(),
+            services.GetRequiredService<IUserInteractionPolicy>(),
+            services.GetRequiredService<ILoggingService>());
+        if (!await command.ExecuteConfigureAsync(mirror, yes, noInteractive))
+        {
+            Environment.Exit(1);
+        }
+    }, registryMirrorArg, registryYesOption, registryNonInteractiveOption);
+    registryCommand.AddCommand(registryConfigureCommand);
+    rootCommand.AddCommand(registryCommand);
     
     // 添加 ps 命令
     var psAllOption = new Option<bool>(["-a", "--all"], "显示所有容器状态（包括未创建）");
