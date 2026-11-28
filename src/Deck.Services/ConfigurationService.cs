@@ -34,58 +34,56 @@ public class ConfigurationService : IConfigurationService
 
     public async Task<DeckConfig> GetConfigAsync()
     {
+        // 三级合并: 代码默认值 → 用户级配置(~/.deck/config.json) → 项目级配置(./.deck/config.json)
+        var defaultConfig = await CreateDefaultConfigAsync();
+        var mergedConfig = defaultConfig;
+
+        // 第一级: 加载用户级配置（可选，不存在则跳过）
+        try
+        {
+            var userConfig = await LoadConfigFromFileAsync(GetUserConfigFilePath());
+            if (userConfig != null)
+            {
+                mergedConfig = _configMerger.Merge(mergedConfig, userConfig);
+                _logger.LogDebug("已合并用户级配置: {UserConfigPath}", GetUserConfigFilePath());
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "加载用户级配置失败，跳过用户级配置: {UserConfigPath}", GetUserConfigFilePath());
+        }
+
+        // 第二级: 加载项目级配置（不存在则自动创建默认值）
         var configPath = GetConfigFilePath();
         
         if (!File.Exists(configPath))
         {
-            var defaultConfig = await CreateDefaultConfigAsync();
-            await SaveConfigAsync(defaultConfig);
-            return defaultConfig;
+            // 项目级配置不存在，保存合并后的配置到项目目录
+            await SaveConfigAsync(mergedConfig);
+            return mergedConfig;
         }
 
         try
         {
-            var fileContent = await File.ReadAllTextAsync(configPath);
-            
-            // 查找JSON内容的开始位置（跳过注释头）
-            var jsonStartIndex = fileContent.IndexOf('{');
-            var jsonContent = jsonStartIndex >= 0 ? fileContent.Substring(jsonStartIndex) : fileContent;
-            
-            var config = JsonSerializer.Deserialize<DeckConfig>(jsonContent, DeckJsonSerializerContext.Default.DeckConfig);
-            
-            if (config == null)
+            var projectConfig = await LoadConfigFromFileAsync(configPath);
+            if (projectConfig != null)
             {
-                _logger.LogError("配置文件反序列化失败，返回null: {ConfigPath}", configPath);
-                throw new InvalidOperationException($"配置文件反序列化失败: {configPath}");
+                mergedConfig = _configMerger.Merge(mergedConfig, projectConfig);
+                _logger.LogDebug("已合并项目级配置: {ProjectConfigPath}", configPath);
             }
-            
-            _logger.LogDebug("成功加载配置文件: {ConfigPath}", configPath);
-            
-            // 验证配置
-            var validation = await ValidateConfigAsync(config);
-            if (!validation.IsValid)
-            {
-                _logger.LogWarning("配置文件验证失败: {Errors}", string.Join(", ", validation.Errors));
-            }
-
-            // 合并默认配置和加载的配置，确保所有字段都有默认值
-            var defaultConfig = await CreateDefaultConfigAsync();
-            var mergedConfig = _configMerger.Merge(defaultConfig, config);
             
             return mergedConfig;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "加载配置文件失败: {ConfigPath}", configPath);
+            _logger.LogError(ex, "加载项目级配置文件失败: {ConfigPath}", configPath);
             
-            // 如果配置文件损坏，备份原文件并创建新的默认配置
+            // 如果项目级配置文件损坏，备份原文件
             var backupPath = $"{configPath}.backup.{DateTime.Now:yyyyMMdd-HHmmss}";
             File.Copy(configPath, backupPath);
             _logger.LogWarning("已备份损坏的配置文件到: {BackupPath}", backupPath);
             
-            var defaultConfig = await CreateDefaultConfigAsync();
-            await SaveConfigAsync(defaultConfig);
-            return defaultConfig;
+            return mergedConfig;
         }
     }
 
@@ -349,5 +347,125 @@ public class ConfigurationService : IConfigurationService
         }
         
         return false;
+    }
+
+    public string GetUserConfigFilePath()
+    {
+        var homeDir = GetHomeDirectory();
+        return Path.Combine(homeDir, ".deck", "config.json");
+    }
+
+    public async Task<DeckConfig?> GetUserConfigAsync()
+    {
+        var userConfigPath = GetUserConfigFilePath();
+
+        if (!File.Exists(userConfigPath))
+        {
+            _logger.LogDebug("用户级配置文件不存在: {UserConfigPath}", userConfigPath);
+            return null;
+        }
+
+        try
+        {
+            return await LoadConfigFromFileAsync(userConfigPath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "加载用户级配置文件失败: {UserConfigPath}", userConfigPath);
+            return null;
+        }
+    }
+
+    public async Task SaveUserConfigAsync(DeckConfig config)
+    {
+        var userConfigPath = GetUserConfigFilePath();
+        var configDir = Path.GetDirectoryName(userConfigPath);
+
+        if (!string.IsNullOrEmpty(configDir))
+        {
+            await EnsureDirectoryExistsAsync(configDir);
+        }
+
+        try
+        {
+            var validation = await ValidateConfigAsync(config);
+            if (!validation.IsValid)
+            {
+                throw new InvalidOperationException($"配置验证失败: {string.Join(", ", validation.Errors)}");
+            }
+
+            var jsonContent = JsonSerializer.Serialize(config, DeckJsonSerializerContext.Default.DeckConfig);
+            var configWithComments = GenerateConfigWithComments(jsonContent);
+
+            await WriteFileWithRetryAsync(userConfigPath, configWithComments);
+            _logger.LogInformation("已保存用户级配置文件: {UserConfigPath}", userConfigPath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "保存用户级配置文件失败: {UserConfigPath}", userConfigPath);
+            throw;
+        }
+    }
+
+    public bool UserConfigExists()
+    {
+        try
+        {
+            return File.Exists(GetUserConfigFilePath());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "检查用户级配置文件存在性时发生错误");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 从指定文件路径加载配置，支持跳过注释头
+    /// </summary>
+    private async Task<DeckConfig?> LoadConfigFromFileAsync(string filePath)
+    {
+        var fileContent = await File.ReadAllTextAsync(filePath);
+
+        // 查找JSON内容的开始位置（跳过注释头）
+        var jsonStartIndex = fileContent.IndexOf('{');
+        var jsonContent = jsonStartIndex >= 0 ? fileContent.Substring(jsonStartIndex) : fileContent;
+
+        var config = JsonSerializer.Deserialize<DeckConfig>(jsonContent, DeckJsonSerializerContext.Default.DeckConfig);
+
+        if (config == null)
+        {
+            _logger.LogWarning("配置文件反序列化返回null: {FilePath}", filePath);
+            return null;
+        }
+
+        // 验证配置（仅警告，不阻断）
+        var validation = await ValidateConfigAsync(config);
+        if (!validation.IsValid)
+        {
+            _logger.LogWarning("配置文件验证失败: {FilePath}, Errors={Errors}", filePath, string.Join(", ", validation.Errors));
+        }
+
+        _logger.LogDebug("成功加载配置文件: {FilePath}", filePath);
+        return config;
+    }
+
+    /// <summary>
+    /// 获取用户 Home 目录（跨平台）
+    /// </summary>
+    private static string GetHomeDirectory()
+    {
+        var homeDir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(homeDir))
+        {
+            return homeDir;
+        }
+
+        // 备用方案：读取环境变量
+        homeDir = Environment.GetEnvironmentVariable("HOME")
+                  ?? Environment.GetEnvironmentVariable("USERPROFILE")
+                  ?? Path.GetTempPath();
+
+        return homeDir;
     }
 }
