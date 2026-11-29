@@ -44,7 +44,8 @@ public class StartCommandServiceSimpleTests : IDisposable
             Mock.Of<IEnvironmentConfigurationService>(),
             Mock.Of<IContainerEngineManagementService>(),
             _processRunner.Object,
-            _interactionPolicy.Object);
+            _interactionPolicy.Object,
+            Mock.Of<IDirectoryManagementService>());
     }
 
     [Fact]

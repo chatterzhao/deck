@@ -491,9 +491,25 @@ public class SystemDetectionService : ISystemDetectionService
             };
 
             process.Start();
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                return new ContainerEngineInfo
+                {
+                    Type = ContainerEngineType.None,
+                    IsAvailable = false,
+                    ErrorMessage = $"{command} --version 执行超时"
+                };
+            }
+            var output = await outputTask;
+            var error = await errorTask;
 
             if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
             {
@@ -511,9 +527,9 @@ public class SystemDetectionService : ISystemDetectionService
                 // 对于 Podman，还需要检查 machine 状态 (仅限 macOS/Windows)
                 if (type == ContainerEngineType.Podman && !RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
                 {
-                    var machineStatus = await CheckPodmanMachineStatusAsync();
-                    if (!machineStatus.IsRunning)
+                    if (!await IsCommandAvailableAsync("podman", "info"))
                     {
+                        var machineStatus = await CheckPodmanMachineStatusAsync();
                         _logger.LogWarning("Podman machine 未运行，需要初始化: {Message}", machineStatus.ErrorMessage);
                         engineInfo.IsAvailable = false;
                         engineInfo.ErrorMessage = $"Podman machine 未运行: {machineStatus.ErrorMessage}";
@@ -619,7 +635,16 @@ public class SystemDetectionService : ISystemDetectionService
 
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                return false;
+            }
             await outputTask;
             await errorTask;
 
@@ -694,9 +719,20 @@ public class SystemDetectionService : ISystemDetectionService
             };
 
             listProcess.Start();
-            var listOutput = await listProcess.StandardOutput.ReadToEndAsync();
-            var listError = await listProcess.StandardError.ReadToEndAsync();
-            await listProcess.WaitForExitAsync();
+            var listOutputTask = listProcess.StandardOutput.ReadToEndAsync();
+            var listErrorTask = listProcess.StandardError.ReadToEndAsync();
+            using var listTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            try
+            {
+                await listProcess.WaitForExitAsync(listTimeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                listProcess.Kill(entireProcessTree: true);
+                return (false, "检查 Podman machine 状态超时");
+            }
+            var listOutput = await listOutputTask;
+            var listError = await listErrorTask;
 
             if (listProcess.ExitCode != 0)
             {

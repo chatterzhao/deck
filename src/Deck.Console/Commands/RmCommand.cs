@@ -416,7 +416,7 @@ public class RmCommand
             var containers = new List<RemovableContainer>();
 
             // 获取所有容器状态
-            var allContainersOutput = await ExecuteCommandWithOutputAsync($"{_engineCommand} ps -a --format \"{{.Names}},{{.Image}},{{.Status}},{{.CreatedAt}}\"");
+            var allContainersOutput = await ExecuteCommandWithOutputAsync($"{_engineCommand} ps -a --format \"{{{{.Names}}}},{{{{.Image}}}},{{{{.Status}}}},{{{{.CreatedAt}}}}\"");
             
             if (string.IsNullOrWhiteSpace(allContainersOutput))
             {
@@ -468,7 +468,7 @@ public class RmCommand
         try
         {
             // 检查是否有其他容器使用此镜像
-            var containersUsingImage = await ExecuteCommandWithOutputAsync($"{_engineCommand} ps -a --filter \"ancestor={imageName}\" --format \"{{.Names}}\"");
+            var containersUsingImage = await ExecuteCommandWithOutputAsync($"{_engineCommand} ps -a --filter \"ancestor={imageName}\" --format \"{{{{.Names}}}}\"");
             
             return string.IsNullOrWhiteSpace(containersUsingImage);
         }

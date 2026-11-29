@@ -30,6 +30,7 @@ public class ContainerEngineFactory : IContainerEngineFactory
     private readonly ISystemDetectionService _systemDetectionService;
     private readonly ILogger<ContainerEngineFactory> _logger;
     private readonly IEnumerable<IContainerEngine> _engines;
+    private IContainerEngine? _cachedEngine;
 
     public ContainerEngineFactory(
         IServiceProvider serviceProvider,
@@ -56,6 +57,11 @@ public class ContainerEngineFactory : IContainerEngineFactory
     /// </summary>
     public async Task<IContainerEngine?> GetPreferredEngineAsync()
     {
+        if (_cachedEngine != null)
+        {
+            return _cachedEngine;
+        }
+
         try
         {
             var engineInfo = await _systemDetectionService.DetectContainerEngineAsync();
@@ -73,6 +79,7 @@ public class ContainerEngineFactory : IContainerEngineFactory
                 return null;
             }
 
+            _cachedEngine = engine;
             _logger.LogInformation("Using container engine: {EngineType}", engineInfo.Type);
             return engine;
         }

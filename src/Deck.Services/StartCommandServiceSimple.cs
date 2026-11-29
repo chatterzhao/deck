@@ -29,6 +29,7 @@ public class StartCommandServiceSimple : IStartCommandService
     private readonly IContainerEngineManagementService _containerEngineManagementService; // 添加容器引擎管理服务
     private readonly IProcessRunner _processRunner;
     private readonly IUserInteractionPolicy _interactionPolicy;
+    private readonly IDirectoryManagementService _directoryManagementService;
 
     // 目录常量
     private const string DeckDir = ".deck";
@@ -47,7 +48,8 @@ public class StartCommandServiceSimple : IStartCommandService
         IEnvironmentConfigurationService environmentConfigurationService,
         IContainerEngineManagementService containerEngineManagementService,
         IProcessRunner processRunner,
-        IUserInteractionPolicy interactionPolicy) // 注入容器引擎管理服务
+        IUserInteractionPolicy interactionPolicy,
+        IDirectoryManagementService directoryManagementService) // 注入容器引擎管理服务
     {
         _logger = logger;
         _loggerFactory = loggerFactory;
@@ -60,6 +62,7 @@ public class StartCommandServiceSimple : IStartCommandService
         _containerEngineManagementService = containerEngineManagementService; // 初始化容器引擎管理服务
         _processRunner = processRunner;
         _interactionPolicy = interactionPolicy;
+        _directoryManagementService = directoryManagementService;
     }
 
     public async Task<StartCommandResult> ExecuteAsync(string? envType, CancellationToken cancellationToken = default)
@@ -945,8 +948,24 @@ public class StartCommandServiceSimple : IStartCommandService
     /// </summary>
     private async Task<bool> StartContainerAsync(string imageName, string containerName, string engine, CancellationToken cancellationToken)
     {
+        var success = await StartContainerCoreAsync(imageName, containerName, engine, cancellationToken);
+        if (success)
+        {
+            await SaveImageMetadataAsync(imageName, containerName, engine, cancellationToken);
+        }
+        return success;
+    }
+
+    private async Task<bool> StartContainerCoreAsync(string imageName, string containerName, string engine, CancellationToken cancellationToken)
+    {
         try
         {
+            var metadata = await _directoryManagementService.GetImageMetadataAsync(imageName);
+            if (!string.IsNullOrWhiteSpace(metadata?.ContainerName))
+            {
+                containerName = metadata.ContainerName;
+            }
+
             var inspectResult = await _processRunner.RunAsync(
                 engine,
                 $"inspect --format \"{{{{.State.Status}}}}\" {containerName}",
@@ -1019,6 +1038,48 @@ public class StartCommandServiceSimple : IStartCommandService
             _consoleUIService.ShowError($"容器启动异常: {ex.Message}");
             return false;
         }
+    }
+
+    private async Task SaveImageMetadataAsync(
+        string imageName,
+        string fallbackContainerName,
+        string engine,
+        CancellationToken cancellationToken)
+    {
+        var containerName = fallbackContainerName;
+        var labels = engine == "docker"
+            ? new[] { "com.docker.compose.project", "io.podman.compose.project" }
+            : new[] { "io.podman.compose.project", "com.docker.compose.project" };
+
+        foreach (var label in labels)
+        {
+            var result = await _processRunner.RunAsync(
+                engine,
+                $"ps --filter \"label={label}={imageName}\" --format \"{{{{.Names}}}}\"",
+                cancellationToken);
+            var resolvedName = (result?.StandardOutput ?? string.Empty)
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(name => name.Trim())
+                .FirstOrDefault(name => !string.IsNullOrEmpty(name));
+            if (resolvedName != null)
+            {
+                containerName = resolvedName;
+                break;
+            }
+        }
+
+        var metadata = await _directoryManagementService.GetImageMetadataAsync(imageName)
+            ?? new ImageMetadata
+            {
+                ImageName = imageName,
+                CreatedAt = DateTime.UtcNow,
+                CreatedBy = "deck"
+            };
+        metadata.ImageName = imageName;
+        metadata.ContainerName = containerName;
+        metadata.BuildStatus = BuildStatus.Running;
+        metadata.LastStarted = DateTime.UtcNow;
+        await _directoryManagementService.SaveImageMetadataAsync(metadata);
     }
 
     private List<ImageOption> LoadImageOptions(string envType)

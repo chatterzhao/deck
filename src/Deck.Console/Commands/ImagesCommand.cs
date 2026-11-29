@@ -471,7 +471,7 @@ public class ImagesCommand
         _consoleDisplay.ShowInfo("  • deck images list     - 查看三层统一列表");
         _consoleDisplay.ShowInfo("  • deck images info     - 查看镜像详细信息");
         _consoleDisplay.ShowInfo("  • deck images clean    - 智能清理旧镜像");
-        _consoleDisplay.ShowInfo("  • deck config create   - 在 Custom层 创建配置");
+        _consoleDisplay.ShowInfo("  • deck custom create   - 在 Custom 层创建配置");
     }
 
     private static string GetResourceTypeDisplayName(UnifiedResourceType type)
