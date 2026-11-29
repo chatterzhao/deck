@@ -47,6 +47,10 @@ public static class ServiceCollectionExtensions
         // 添加新的容器引擎管理服务
         services.AddSingleton<IContainerEngineManagementService, ContainerEngineManagementService>();
         
+        // 容器引擎实现必须注册到 IEnumerable<IContainerEngine>，否则工厂无法解析
+        services.AddSingleton<IContainerEngine, PodmanEngine>();
+        services.AddSingleton<IContainerEngine, DockerEngine>();
+
         // 工厂模式注册
         services.AddSingleton<IContainerEngineFactory, ContainerEngineFactory>();
     }

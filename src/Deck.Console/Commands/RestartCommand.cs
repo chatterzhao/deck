@@ -70,7 +70,7 @@ public class RestartCommand : ContainerCommandBase
                 ConsoleDisplay.ShowSuccess($"✅ 环境 '{selectedImageName}' 已成功重启");
                 
                 // 显示教育性的 Podman 命令提示
-                ShowPodmanHint(selectedImageName, "restart");
+                ShowEngineHint(selectedImageName, "restart");
                 
                 logger.LogInformation("Restart command completed successfully for image: {ImageName}", selectedImageName);
                 return true;

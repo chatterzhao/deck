@@ -136,7 +136,17 @@ public class ConsoleDisplayService : IConsoleDisplay
     
     public void ShowSeparator(int? length = null, char character = '=')
     {
-        var width = length ?? Math.Min(Console.WindowWidth, 80);
+        var width = length ?? 80;
+        if (length == null && !Console.IsOutputRedirected)
+        {
+            try
+            {
+                width = Math.Min(Console.WindowWidth, 80);
+            }
+            catch (IOException)
+            {
+            }
+        }
         WriteLine(new string(character, width), ConsoleColor.DarkGray);
     }
     

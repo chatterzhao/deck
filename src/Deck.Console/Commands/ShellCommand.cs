@@ -74,7 +74,7 @@ public class ShellCommand : ContainerCommandBase
             }
 
             // 显示教育性的 Podman 命令提示
-            ShowPodmanHint(selectedImageName, "shell");
+            ShowEngineHint(selectedImageName, "shell");
 
             // 显示进入提示
             ConsoleDisplay.ShowInfo($"🚀 进入容器开发环境: {containerName}");

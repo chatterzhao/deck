@@ -36,11 +36,11 @@ public class CleanCommand
         _logger = _loggingService.GetLogger("Deck.Console.CleanCommand");
     }
 
-    public async Task<bool> ExecuteAsync(int keepCount = 5)
+    public async Task<bool> ExecuteAsync()
     {
         try
         {
-            _logger.LogInformation("Starting clean command execution with keep-count: {KeepCount}", keepCount);
+            _logger.LogInformation("Starting clean command execution");
 
             _consoleDisplay.ShowInfo("🧹 资源清理 - 三层配置选择");
             _consoleDisplay.WriteLine();
@@ -56,7 +56,7 @@ public class CleanCommand
                 return true;
             }
 
-            DisplayCleanupItems(items, keepCount);
+            DisplayCleanupItems(items);
 
             // 读取用户序号（输入为空或 EOF 时取消，不会无限重试）
             var input = await _interactiveSelection.ReadLineAsync("请输入序号（直接回车取消）");
@@ -209,7 +209,7 @@ public class CleanCommand
     /// <summary>
     /// 显示待清理资源清单
     /// </summary>
-    private void DisplayCleanupItems(List<CleanupItem> items, int keepCount)
+    private void DisplayCleanupItems(List<CleanupItem> items)
     {
         _consoleDisplay.ShowSubtitle("请选择要清理的配置:");
         _consoleDisplay.ShowSeparator();
@@ -222,7 +222,7 @@ public class CleanCommand
 
         _consoleDisplay.ShowSeparator();
         _consoleDisplay.ShowInfo("💡 清理说明:");
-        _consoleDisplay.ShowInfo($"   Images: 同时删除配置目录、同名镜像和同名容器（可用 --keep 调整保留数量，当前: {keepCount}）");
+        _consoleDisplay.ShowInfo("   Images: 同时删除配置目录、同名镜像和同名容器");
         _consoleDisplay.ShowInfo("   Custom: 仅删除自定义配置目录（需二次确认）");
         _consoleDisplay.ShowInfo("   Templates: 不推荐清理（deck start 会自动覆盖更新）");
         _consoleDisplay.ShowInfo("   所有删除操作都需要 y/n 确认");

@@ -1,5 +1,6 @@
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Services;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -17,18 +18,22 @@ public class PsCommand
     private readonly IDirectoryManagementService _directoryManagement;
     private readonly IInteractiveSelectionService _interactiveSelection;
     private readonly ILoggingService _loggingService;
+    private readonly IContainerEngineFactory _containerEngineFactory;
     private readonly ILogger _logger;
+    private string _engineCommand = "podman";
 
     public PsCommand(
         IConsoleDisplay consoleDisplay,
         IDirectoryManagementService directoryManagement,
         IInteractiveSelectionService interactiveSelection,
-        ILoggingService loggingService)
+        ILoggingService loggingService,
+        IContainerEngineFactory containerEngineFactory)
     {
         _consoleDisplay = consoleDisplay;
         _directoryManagement = directoryManagement;
         _interactiveSelection = interactiveSelection;
         _loggingService = loggingService;
+        _containerEngineFactory = containerEngineFactory;
         _logger = _loggingService.GetLogger("Deck.Console.PsCommand");
     }
 
@@ -41,6 +46,9 @@ public class PsCommand
         {
             _logger.LogInformation("Starting ps command execution with showAll: {ShowAll}, filter: {Filter}", 
                 showAll, environmentFilter ?? "none");
+
+            var engine = await _containerEngineFactory.GetPreferredEngineAsync();
+            _engineCommand = engine?.Type == ContainerEngineType.Docker ? "docker" : "podman";
 
             _consoleDisplay.ShowInfo("🐳 容器状态列表");
             _consoleDisplay.WriteLine();
@@ -161,7 +169,7 @@ public class PsCommand
             Name = config.Name,
             ConfigLayer = layer,
             ImageName = GenerateImageName(config.Name),
-            ContainerName = GenerateContainerName(config.Name),
+            ContainerName = config.Metadata?.ContainerName ?? GenerateContainerName(config.Name),
             EnvironmentType = GetEnvironmentType(config),
             CreatedTime = config.LastModified ?? DateTime.MinValue
         };
@@ -185,7 +193,7 @@ public class PsCommand
     {
         try
         {
-            var statusOutput = await ExecuteCommandAsync($"podman ps -a --filter \"name=^{containerName}$\" --format \"{{{{.Status}}}}\"");
+            var statusOutput = await ExecuteCommandAsync($"{_engineCommand} ps -a --filter \"name=^{containerName}$\" --format \"{{{{.Status}}}}\"");
             
             if (string.IsNullOrWhiteSpace(statusOutput))
             {
@@ -223,7 +231,7 @@ public class PsCommand
     {
         try
         {
-            var portsOutput = await ExecuteCommandAsync($"podman port {containerName}");
+            var portsOutput = await ExecuteCommandAsync($"{_engineCommand} port {containerName}");
             
             if (string.IsNullOrWhiteSpace(portsOutput))
             {

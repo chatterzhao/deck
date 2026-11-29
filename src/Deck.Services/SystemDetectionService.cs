@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Net.NetworkInformation;
+using System.Text.Json;
 
 namespace Deck.Services;
 
@@ -716,10 +717,17 @@ public class SystemDetectionService : ISystemDetectionService
                 return (false, "未找到任何 Podman machine，需要初始化");
             }
 
-            // 简单检查是否包含 running 状态
-            if (listOutput.Contains("\"Running\": true") || listOutput.Contains("running"))
+            // Podman 输出 JSON；按字段判断，避免依赖空格或大小写格式
+            using var document = JsonDocument.Parse(listOutput);
+            foreach (var machine in document.RootElement.EnumerateArray())
             {
-                return (true, "Podman machine 正在运行");
+                if (machine.TryGetProperty("Running", out var running) &&
+                    (running.ValueKind == JsonValueKind.True ||
+                     (running.ValueKind == JsonValueKind.String &&
+                      string.Equals(running.GetString(), "running", StringComparison.OrdinalIgnoreCase))))
+                {
+                    return (true, "Podman machine 正在运行");
+                }
             }
 
             return (false, "Podman machine 存在但未运行，需要启动");

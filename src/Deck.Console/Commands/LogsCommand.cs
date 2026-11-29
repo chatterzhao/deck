@@ -67,7 +67,7 @@ public class LogsCommand : ContainerCommandBase
             }
 
             // 使用容器服务获取日志
-            var result = await _containerService.GetContainerLogsAsync(containerName, follow ? 0 : 100); // 如果follow则获取所有日志，否则获取最后100行
+            var result = await _containerService.GetContainerLogsAsync(containerName, follow ? 0 : 100, follow);
 
             if (result.Success)
             {
@@ -80,7 +80,7 @@ public class LogsCommand : ContainerCommandBase
                 }
                 
                 // 显示教育性的 Podman 命令提示
-                ShowPodmanHint(selectedImageName, "logs", follow ? "-f" : null);
+                ShowEngineHint(selectedImageName, "logs", follow ? "-f" : null);
                 
                 logger.LogInformation("Logs command completed successfully for image: {ImageName}", selectedImageName);
                 return true;
@@ -94,7 +94,7 @@ public class LogsCommand : ContainerCommandBase
                 ConsoleDisplay.ShowInfo("\n💡 提示:");
                 ConsoleDisplay.WriteLine("  - 确保容器正在运行: deck start " + selectedImageName);
                 ConsoleDisplay.WriteLine("  - 检查容器状态: deck ps");
-                ConsoleDisplay.WriteLine($"  - 手动查看日志: podman logs {containerName}");
+                ConsoleDisplay.WriteLine($"  - 手动查看日志: docker logs {containerName} 或 podman logs {containerName}");
                 
                 return false;
             }

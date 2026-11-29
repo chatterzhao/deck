@@ -1,5 +1,6 @@
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Services;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -16,18 +17,22 @@ public class RmCommand
     private readonly IDirectoryManagementService _directoryManagement;
     private readonly IInteractiveSelectionService _interactiveSelection;
     private readonly ILoggingService _loggingService;
+    private readonly IContainerEngineFactory _containerEngineFactory;
     private readonly ILogger _logger;
+    private string _engineCommand = "podman";
 
     public RmCommand(
         IConsoleDisplay consoleDisplay,
         IDirectoryManagementService directoryManagement,
         IInteractiveSelectionService interactiveSelection,
-        ILoggingService loggingService)
+        ILoggingService loggingService,
+        IContainerEngineFactory containerEngineFactory)
     {
         _consoleDisplay = consoleDisplay;
         _directoryManagement = directoryManagement;
         _interactiveSelection = interactiveSelection;
         _loggingService = loggingService;
+        _containerEngineFactory = containerEngineFactory;
         _logger = _loggingService.GetLogger("Deck.Console.RmCommand");
     }
 
@@ -40,6 +45,9 @@ public class RmCommand
         {
             _logger.LogInformation("Starting rm command execution with container: {Container}, force: {Force}, all: {All}", 
                 containerName ?? "interactive", force, all);
+
+            var engine = await _containerEngineFactory.GetPreferredEngineAsync();
+            _engineCommand = engine?.Type == ContainerEngineType.Docker ? "docker" : "podman";
 
             if (all)
             {
@@ -353,7 +361,7 @@ public class RmCommand
             if (container.Status == ContainerStatus.Running)
             {
                 _consoleDisplay.ShowInfo("  ⏹️  容器正在运行，先停止...");
-                var stopSuccess = await ExecuteCommandAsync($"podman stop {container.ContainerName}");
+                var stopSuccess = await ExecuteCommandAsync($"{_engineCommand} stop {container.ContainerName}");
                 
                 if (!stopSuccess && !force)
                 {
@@ -364,8 +372,8 @@ public class RmCommand
 
             // 2. 删除容器
             var removeCommand = force ? 
-                $"podman rm -f {container.ContainerName}" : 
-                $"podman rm {container.ContainerName}";
+                $"{_engineCommand} rm -f {container.ContainerName}" :
+                $"{_engineCommand} rm {container.ContainerName}";
 
             var removeSuccess = await ExecuteCommandAsync(removeCommand);
 
@@ -379,7 +387,7 @@ public class RmCommand
             if (await ShouldRemoveImageAsync(container.ImageName))
             {
                 _consoleDisplay.ShowInfo("  🖼️  删除关联镜像...");
-                await ExecuteCommandAsync($"podman rmi {container.ImageName}");
+                await ExecuteCommandAsync($"{_engineCommand} rmi {container.ImageName}");
             }
 
             if (showIndividualResult)
@@ -408,7 +416,7 @@ public class RmCommand
             var containers = new List<RemovableContainer>();
 
             // 获取所有容器状态
-            var allContainersOutput = await ExecuteCommandWithOutputAsync("podman ps -a --format \"{{.Names}},{{.Image}},{{.Status}},{{.CreatedAt}}\"");
+            var allContainersOutput = await ExecuteCommandWithOutputAsync($"{_engineCommand} ps -a --format \"{{.Names}},{{.Image}},{{.Status}},{{.CreatedAt}}\"");
             
             if (string.IsNullOrWhiteSpace(allContainersOutput))
             {
@@ -460,7 +468,7 @@ public class RmCommand
         try
         {
             // 检查是否有其他容器使用此镜像
-            var containersUsingImage = await ExecuteCommandWithOutputAsync($"podman ps -a --filter \"ancestor={imageName}\" --format \"{{.Names}}\"");
+            var containersUsingImage = await ExecuteCommandWithOutputAsync($"{_engineCommand} ps -a --filter \"ancestor={imageName}\" --format \"{{.Names}}\"");
             
             return string.IsNullOrWhiteSpace(containersUsingImage);
         }

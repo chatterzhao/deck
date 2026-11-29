@@ -30,7 +30,7 @@ public interface IContainerService
     
     Task<ContainerHealthResult> CheckContainerHealthAsync(string containerName);
     
-    Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100);
+    Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100, bool follow = false);
     
     Task<ShellExecutionResult> ExecuteInContainerAsync(string containerName, string command, ShellOptions? options = null);
 }

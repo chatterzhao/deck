@@ -1,6 +1,7 @@
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 
 namespace Deck.Console.Commands;
 
@@ -165,7 +166,7 @@ public class CustomCommand
         }
     }
 
-    public async Task<bool> ExecuteEditAsync(string? configName)
+    public async Task<bool> ExecuteEditAsync(string? configName, bool open = false)
     {
         try
         {
@@ -199,6 +200,21 @@ public class CustomCommand
             }
 
             _consoleDisplay.WriteLine();
+            if (open)
+            {
+                var fileToOpen = requiredFiles
+                    .Select(fileName => Path.Combine(config.Path, fileName))
+                    .FirstOrDefault(_fileSystem.FileExists);
+                if (fileToOpen == null)
+                {
+                    _consoleDisplay.ShowWarning("没有可打开的配置文件（.env、compose.yaml 或 Dockerfile）");
+                    return false;
+                }
+
+                Process.Start(new ProcessStartInfo(fileToOpen) { UseShellExecute = true });
+                _consoleDisplay.ShowInfo($"已使用系统默认程序打开: {fileToOpen}");
+            }
+
             _consoleDisplay.ShowInfo("💡 修改 .env、compose.yaml 或 Dockerfile 后，使用 'deck start " + config.Name + "' 构建启动");
             return true;
         }

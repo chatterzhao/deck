@@ -191,25 +191,26 @@ public class RemoteTemplatesService : IRemoteTemplatesService
     {
         try
         {
-            if (Directory.Exists(TemplatesDir))
+            if (!Directory.Exists(TemplatesDir))
             {
-                // 清空模板目录但保留目录本身
-                var entries = Directory.GetFileSystemEntries(TemplatesDir);
-                foreach (var entry in entries)
-                {
-                    if (Directory.Exists(entry))
-                    {
-                        Directory.Delete(entry, recursive: true);
-                    }
-                    else
-                    {
-                        File.Delete(entry);
-                    }
-                }
-                
-                _logger.LogInformation("模板缓存已清理");
                 return Task.FromResult(true);
             }
+
+            var entries = Directory.GetFileSystemEntries(TemplatesDir);
+                foreach (var entry in entries)
+            {
+                if (Directory.Exists(entry))
+                {
+                    Directory.Delete(entry, recursive: true);
+                }
+                else
+                {
+                    File.Delete(entry);
+                }
+            }
+
+            _logger.LogInformation("模板缓存已清理");
+            return Task.FromResult(true);
         }
         catch (Exception ex)
         {
