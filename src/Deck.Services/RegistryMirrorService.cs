@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Microsoft.Extensions.Logging;
@@ -40,79 +38,6 @@ public class RegistryMirrorService : IRegistryMirrorService
             .ToArray();
     }
 
-    public async Task ConfigureKiriAsync(
-        string configPath,
-        IEnumerable<string> mirrors,
-        CancellationToken cancellationToken = default)
-    {
-        var normalizedMirrors = mirrors
-            .Select(NormalizeMirrorUrl)
-            .Where(url => !string.IsNullOrEmpty(url))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(16)
-            .ToArray();
-
-        if (normalizedMirrors.Length == 0)
-        {
-            throw new ArgumentException("至少需要一个有效镜像源", nameof(mirrors));
-        }
-
-        JsonNode root;
-        if (File.Exists(configPath))
-        {
-            var existing = await File.ReadAllTextAsync(configPath, cancellationToken);
-            root = JsonNode.Parse(existing) ?? throw new InvalidDataException("Kiri 配置不是有效 JSON 对象");
-            if (root is not JsonObject)
-            {
-                throw new InvalidDataException("Kiri 配置根节点必须是 JSON 对象");
-            }
-        }
-        else
-        {
-            root = new JsonObject();
-        }
-
-        root["registry-mirrors"] = new JsonArray(normalizedMirrors.Select(url => JsonValue.Create(url)).ToArray());
-        var directory = Path.GetDirectoryName(configPath);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        if (File.Exists(configPath))
-        {
-            var backupPath = $"{configPath}.backup.{DateTime.Now:yyyyMMdd-HHmmss}";
-            File.Copy(configPath, backupPath);
-        }
-
-        var tempPath = configPath + ".tmp";
-        await File.WriteAllTextAsync(tempPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), cancellationToken);
-        File.Move(tempPath, configPath, true);
-        _logger.LogInformation("已配置 Kiri 镜像源: {Mirrors}", normalizedMirrors);
-    }
-
-    public async Task<IReadOnlyList<string>> GetKiriMirrorsAsync(
-        string? configPath = null,
-        CancellationToken cancellationToken = default)
-    {
-        configPath ??= Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".kiri",
-            "daemon.json");
-
-        if (!File.Exists(configPath))
-        {
-            return Array.Empty<string>();
-        }
-
-        var root = JsonNode.Parse(await File.ReadAllTextAsync(configPath, cancellationToken)) as JsonObject;
-        var mirrors = root?["registry-mirrors"] as JsonArray;
-        return mirrors?
-            .Where(node => node is JsonValue value && value.TryGetValue<string>(out _))
-            .Select(node => node!.GetValue<string>())
-            .ToArray() ?? Array.Empty<string>();
-    }
-
     private async Task<RegistryMirrorTestResult> TestCandidateAsync(
         RegistryMirrorCandidate candidate,
         CancellationToken cancellationToken)
@@ -142,6 +67,7 @@ public class RegistryMirrorService : IRegistryMirrorService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            _logger.LogDebug(ex, "镜像源测试失败: {Url}", candidate.Url);
             return new RegistryMirrorTestResult
             {
                 Candidate = candidate,

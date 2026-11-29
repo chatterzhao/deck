@@ -48,15 +48,11 @@ public class RegistryCommandTests
     }
 
     [Fact]
-    public async Task ExecuteConfigureAsync_WithYes_ShouldConfigureKiriAndProject()
+    public async Task ExecuteConfigureAsync_WithYes_ShouldSaveProjectRegistryConfig()
     {
         var result = await _command.ExecuteConfigureAsync(null, assumeYes: true, nonInteractive: true);
 
         result.Should().BeTrue();
-        _mirrorService.Verify(x => x.ConfigureKiriAsync(
-            It.IsAny<string>(),
-            It.Is<IEnumerable<string>>(mirrors => mirrors.SequenceEqual(new[] { "docker.xuanyuan.me" })),
-            It.IsAny<CancellationToken>()), Times.Once);
         _configurationService.Verify(x => x.SaveConfigAsync(It.Is<DeckConfig>(config =>
             config.Registry.PreferredMirror == "docker.xuanyuan.me" &&
             config.Registry.Mirrors.SequenceEqual(new[] { "docker.xuanyuan.me" }))), Times.Once);
@@ -79,8 +75,7 @@ public class RegistryCommandTests
         var result = await _command.ExecuteConfigureAsync("docker.xuanyuan.me", assumeYes: true, nonInteractive: true);
 
         result.Should().BeFalse();
-        _mirrorService.Verify(x => x.ConfigureKiriAsync(
-            It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()), Times.Never);
+        _configurationService.Verify(x => x.SaveConfigAsync(It.IsAny<DeckConfig>()), Times.Never);
     }
 
     [Fact]
@@ -89,8 +84,6 @@ public class RegistryCommandTests
         var result = await _command.ExecuteConfigureAsync(null, nonInteractive: true);
 
         result.Should().BeFalse();
-        _mirrorService.Verify(x => x.ConfigureKiriAsync(
-            It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()), Times.Never);
         _configurationService.Verify(x => x.SaveConfigAsync(It.IsAny<DeckConfig>()), Times.Never);
     }
 }

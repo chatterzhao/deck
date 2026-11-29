@@ -121,7 +121,7 @@ your-project/
 
 ### 命令价值对照表
 
-下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。
+下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。
 
 | Deck 命令 | 等效引擎命令或组合 | Deck 额外生成 / 负责 | 直接用引擎时 Deck 不知道什么 |
 |---|---|---|---|
@@ -147,7 +147,7 @@ your-project/
 | `deck templates clean` | 无直接等价命令 | 提示用 update 覆盖，而非无意义删除 | 模板会自动同步覆盖 |
 | `deck doctor` | `<engine> info` + 磁盘/网络/工具检查 | 检查 `.deck`、引擎、Compose、空间和模板仓库 | 当前项目是否具备完整运行条件 |
 | `deck install <kiri\|podman\|docker\|auto>` | Homebrew / WinGet / APT 等安装命令 | 检测系统、选择引擎、安装并初始化 context/machine | 应该安装哪个引擎以及如何接入 Deck |
-| `deck registry test/status/configure` | 编辑 `daemon.json` 等配置 | 实测国内源、写 Kiri 配置、更新项目首选源 | 哪个镜像源当前可用、模板应使用哪个前缀 |
+| `deck registry test/status/configure` | 编辑 `daemon.json` 等配置 | 实测国内源、更新项目首选源（Kiri 不支持全局镜像配置） | 哪个镜像源当前可用、模板应使用哪个前缀 |
 | `deck --help` / `deck <command> --help` | `<engine> --help` | 查看 Deck 的参数和交互契约 | Deck 特有的配置与生命周期选项 |
 
 ## 📚 使用指南

@@ -63,14 +63,11 @@ public class RegistryCommand
         try
         {
             var config = await _configurationService.GetConfigAsync();
-            var kiriMirrors = await _registryMirrorService.GetKiriMirrorsAsync();
 
             _consoleDisplay.ShowInfo("📦 当前镜像源配置");
             _consoleDisplay.ShowInfo($"   项目首选: {config.Registry?.PreferredMirror ?? "未配置"}");
             _consoleDisplay.ShowInfo($"   自动优化: {config.Registry?.AutoOptimize ?? false}");
-            _consoleDisplay.ShowInfo(kiriMirrors.Count == 0
-                ? "   Kiri: 未配置 registry-mirrors"
-                : $"   Kiri: {string.Join(", ", kiriMirrors)}");
+            _consoleDisplay.ShowInfo("   Kiri: 不支持全局 registry-mirrors（不读取 daemon.json），模板通过 DOCKER_REGISTRY 使用项目首选源");
             return true;
         }
         catch (Exception ex)
@@ -170,12 +167,6 @@ public class RegistryCommand
                     .Where(host => !string.Equals(host, selectedHost, StringComparison.OrdinalIgnoreCase)))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            var kiriConfigPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".kiri",
-                "daemon.json");
-            await _registryMirrorService.ConfigureKiriAsync(kiriConfigPath, mirrorHosts);
-
             var config = await _configurationService.GetConfigAsync();
             config.Registry ??= new RegistryConfig();
             config.Registry.PreferredMirror = ToRegistryHost(selected.Candidate.Url);
@@ -184,8 +175,8 @@ public class RegistryCommand
             await _configurationService.SaveConfigAsync(config);
 
             _consoleDisplay.ShowSuccess($"✅ 首选镜像源已设置为: {config.Registry.PreferredMirror}");
-            _consoleDisplay.ShowInfo($"   Kiri 配置: {kiriConfigPath}");
-            _consoleDisplay.ShowInfo("💡 模板构建会通过 DOCKER_REGISTRY 使用该源；旧版 Kiri 也可直接拉取 mirror/library/image");
+            _consoleDisplay.ShowInfo("   Kiri: 不读取 daemon.json，无全局镜像源配置");
+            _consoleDisplay.ShowInfo("💡 模板构建会通过 DOCKER_REGISTRY 使用该源；Kiri 虚拟机内拉取 Docker Hub 较慢时，可在 Kiri 设置中配置代理");
             return true;
         }
         catch (Exception ex)

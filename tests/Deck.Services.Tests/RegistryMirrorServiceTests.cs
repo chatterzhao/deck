@@ -6,33 +6,8 @@ using Xunit;
 
 namespace Deck.Services.Tests;
 
-public class RegistryMirrorServiceTests : IDisposable
+public class RegistryMirrorServiceTests
 {
-    private readonly string _testDirectory = Path.Combine(Path.GetTempPath(), $"deck-registry-tests-{Guid.NewGuid():N}");
-
-    public RegistryMirrorServiceTests()
-    {
-        Directory.CreateDirectory(_testDirectory);
-    }
-
-    [Fact]
-    public async Task ConfigureKiriAsync_ShouldPreserveExistingSettingsAndCreateBackup()
-    {
-        var configPath = Path.Combine(_testDirectory, "daemon.json");
-        await File.WriteAllTextAsync(configPath, """{"insecure-registries":["registry.lan:5000"]}""");
-        var service = CreateService();
-
-        await service.ConfigureKiriAsync(configPath, new[] { "docker.xuanyuan.me", "https://docker.m.daocloud.io/" });
-
-        var json = await File.ReadAllTextAsync(configPath);
-        json.Should().Contain("registry.lan:5000");
-        json.Should().Contain("https://docker.xuanyuan.me");
-        json.Should().Contain("https://docker.m.daocloud.io");
-        Directory.GetFiles(_testDirectory, "daemon.json.backup.*").Should().ContainSingle();
-        var mirrors = await service.GetKiriMirrorsAsync(configPath);
-        mirrors.Should().Equal("https://docker.xuanyuan.me", "https://docker.m.daocloud.io");
-    }
-
     [Theory]
     [InlineData(HttpStatusCode.OK, true)]
     [InlineData(HttpStatusCode.Unauthorized, true)]
@@ -47,11 +22,6 @@ public class RegistryMirrorServiceTests : IDisposable
         results.Should().ContainSingle();
         results[0].IsAvailable.Should().Be(expected);
         results[0].StatusCode.Should().Be((int)statusCode);
-    }
-
-    public void Dispose()
-    {
-        Directory.Delete(_testDirectory, true);
     }
 
     private RegistryMirrorService CreateService(HttpMessageHandler? handler = null)
