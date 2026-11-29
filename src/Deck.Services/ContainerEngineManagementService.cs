@@ -317,12 +317,27 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
 
     private async Task<bool> InstallPodmanInteractiveAsync()
     {
-        _consoleUIService.ShowWarning("⚠️ 未检测到容器引擎");
-        _consoleUIService.ShowInfo("💡 Deck需要Podman(或Docker)和podman-compose(或docker-compose)来运行容器");
+        _consoleUIService.ShowInfo("🔧 检查 Podman 环境...");
+        _consoleUIService.ShowInfo("💡 Deck 需要 Podman(或 Docker)，以及 podman compose provider、podman-compose 或 docker-compose");
 
         // 检查操作系统并提供适当建议
         var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
         var systemInfo = await systemService.GetSystemInfoAsync();
+
+        if (IsCommandAvailable("podman") && await ExecuteCommandAsync("podman compose version"))
+        {
+            var detected = await systemService.DetectContainerEngineAsync();
+            if (!detected.IsAvailable && systemInfo.OperatingSystem != OperatingSystemType.Linux)
+            {
+                await InitializePodmanMachineAsync();
+                detected = await systemService.DetectContainerEngineAsync();
+            }
+
+            _consoleUIService.ShowInfo(detected.IsAvailable
+                ? "✅ Podman 与 compose provider 已安装并可用"
+                : "Podman 与 compose provider 已安装，请启动 Podman Machine 后运行 deck doctor");
+            return true;
+        }
 
         if (systemInfo.OperatingSystem == OperatingSystemType.MacOS)
         {

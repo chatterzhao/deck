@@ -201,10 +201,11 @@ public class RemoteTemplatesService : IRemoteTemplatesService
             {
                 if (Directory.Exists(entry))
                 {
-                    Directory.Delete(entry, recursive: true);
+                    DeleteDirectoryTree(entry);
                 }
                 else
                 {
+                    File.SetAttributes(entry, FileAttributes.Normal);
                     File.Delete(entry);
                 }
             }
@@ -308,7 +309,7 @@ public class RemoteTemplatesService : IRemoteTemplatesService
             {
                 if (Directory.Exists(tempDir))
                 {
-                    Directory.Delete(tempDir, recursive: true);
+                    DeleteDirectoryTree(tempDir);
                 }
             }
             catch (Exception ex)
@@ -316,6 +317,25 @@ public class RemoteTemplatesService : IRemoteTemplatesService
                 _logger.LogWarning(ex, "清理临时目录失败: {TempDir}", tempDir);
             }
         }
+    }
+
+    private static void DeleteDirectoryTree(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
+        foreach (var directory in Directory.EnumerateDirectories(path, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(directory, FileAttributes.Normal);
+        }
+        File.SetAttributes(path, FileAttributes.Normal);
+        Directory.Delete(path, recursive: true);
     }
 
     /// <summary>
