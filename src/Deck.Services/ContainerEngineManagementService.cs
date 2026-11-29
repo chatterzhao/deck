@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Deck.Core.Interfaces;
@@ -20,19 +19,25 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     private readonly IConsoleUIService _consoleUIService;
     private readonly IUserInteractionPolicy _interactionPolicy;
     private readonly IInteractiveSelectionService _interactiveSelection;
+    private readonly IPodmanRootfsService _podmanRootfsService;
+    private readonly IHttpDownloader _httpDownloader;
 
     public ContainerEngineManagementService(
         ILogger<ContainerEngineManagementService> logger,
         ILoggerFactory loggerFactory,
         IConsoleUIService consoleUIService,
         IUserInteractionPolicy interactionPolicy,
-        IInteractiveSelectionService interactiveSelection)
+        IInteractiveSelectionService interactiveSelection,
+        IPodmanRootfsService podmanRootfsService,
+        IHttpDownloader httpDownloader)
     {
         _logger = logger;
         _loggerFactory = loggerFactory;
         _consoleUIService = consoleUIService;
         _interactionPolicy = interactionPolicy;
         _interactiveSelection = interactiveSelection;
+        _podmanRootfsService = podmanRootfsService;
+        _httpDownloader = httpDownloader;
     }
 
     /// <summary>
@@ -615,16 +620,32 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     {
         try
         {
-            // 1. 初始化 machine
-            _consoleUIService.ShowInfo("🔧 初始化 Podman Machine...");
-            var initResult = await ExecuteCommandAsync("podman machine init");
-            if (!initResult)
+            var machines = await ExecuteCommandWithOutputAsync("podman machine list --format json");
+            var hasMachine = !string.IsNullOrWhiteSpace(machines) && machines.Trim() != "[]";
+
+            if (!hasMachine)
             {
-                _consoleUIService.ShowError("❌ Podman Machine 初始化失败");
-                return false;
+                _consoleUIService.ShowInfo("🔧 初始化 Podman Machine...");
+                var versionOutput = await ExecuteCommandWithOutputAsync("podman --version");
+                var versionMatch = System.Text.RegularExpressions.Regex.Match(versionOutput ?? string.Empty, @"\d+\.\d+\.\d+");
+                var rootfsPath = versionMatch.Success
+                    ? await _podmanRootfsService.EnsureAsync(versionMatch.Value)
+                    : null;
+                var initCommand = string.IsNullOrEmpty(rootfsPath)
+                    ? "podman machine init"
+                    : $"podman machine init --image \"{rootfsPath}\"";
+                var initResult = await ExecuteCommandAsync(initCommand);
+                if (!initResult)
+                {
+                    _consoleUIService.ShowError("❌ Podman Machine 初始化失败");
+                    return false;
+                }
+            }
+            else
+            {
+                _consoleUIService.ShowInfo("ℹ️  Podman Machine 已存在，跳过初始化");
             }
 
-            // 2. 启动 machine
             _consoleUIService.ShowInfo("🚀 启动 Podman Machine...");
             var startResult = await ExecuteCommandAsync("podman machine start");
             if (!startResult)
@@ -1281,91 +1302,41 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
             var architecture = GetSystemArchitectureString(systemInfo.Architecture);
 
             // 构造下载URL和文件路径
-            string downloadUrl, fileName, installerType, fallbackUrl;
+            string downloadUrl, fileName, installerType;
             if (systemInfo.OperatingSystem == OperatingSystemType.MacOS)
             {
                 fileName = $"podman-{latestVersion}-macos-{architecture}.pkg";
                 downloadUrl = $"https://github.com/containers/podman/releases/download/v{latestVersion}/podman-installer-macos-{architecture}.pkg";
-                fallbackUrl = $"https://github.com/containers/podman/releases/download/v{latestVersion}/podman-installer-macos-{architecture}.pkg";
                 installerType = "PKG";
             }
             else // Windows
             {
                 fileName = $"podman-{latestVersion}-windows-{architecture}.msi";
                 downloadUrl = $"https://github.com/containers/podman/releases/download/v{latestVersion}/podman-installer-windows-{architecture}.msi";
-                fallbackUrl = $"https://github.com/containers/podman/releases/download/v{latestVersion}/podman-installer-windows-{architecture}.msi";
                 installerType = "MSI";
             }
 
-            var tempPath = Path.GetTempPath();
-            var packagePath = Path.Combine(tempPath, fileName);
+            var packagePath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".deck",
+                "cache",
+                "podman-installer",
+                fileName);
 
-            _consoleUIService.ShowInfo($"📦 将下载Podman v{latestVersion} ({architecture})");
-            _consoleUIService.ShowInfo($"🔗 首先尝试从官网下载: {downloadUrl}");
+            _consoleUIService.ShowInfo($"📦 将下载或复用 Podman v{latestVersion} ({architecture})");
+            _consoleUIService.ShowInfo($"🔗 {downloadUrl}");
 
-            bool downloadSuccess = false;
-
-            // 尝试从官网下载
             try
             {
-                _consoleUIService.ShowInfo("📥 正在从官网下载Podman安装包...");
-                using var httpClient = new HttpClient();
-                var response = await httpClient.GetAsync(downloadUrl);
-
-                if (response.IsSuccessStatusCode)
-                {
-                    var fileContent = await response.Content.ReadAsByteArrayAsync();
-                    await File.WriteAllBytesAsync(packagePath, fileContent);
-                    downloadSuccess = true;
-                    _consoleUIService.ShowSuccess("✅ Podman安装包下载完成");
-                }
-                else
-                {
-                    _consoleUIService.ShowWarning($"⚠️ 官网下载失败，HTTP状态码: {response.StatusCode}");
-                }
+                _consoleUIService.ShowInfo("📥 正在下载 Podman 安装包（支持断点续传与重试）...");
+                await _httpDownloader.DownloadAsync(downloadUrl, packagePath);
+                _consoleUIService.ShowSuccess("✅ Podman 安装包已就绪");
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "从官网下载Podman安装包时发生异常");
-                _consoleUIService.ShowWarning("⚠️ 官网下载失败，尝试从GitHub下载...");
-            }
-
-            // 如果官网下载失败，尝试从GitHub下载
-            if (!downloadSuccess)
-            {
-                try
-                {
-                    _consoleUIService.ShowInfo("📥 正在从GitHub下载Podman安装包...");
-                    using var httpClient = new HttpClient();
-                    var response = await httpClient.GetAsync(fallbackUrl);
-
-                    if (response.IsSuccessStatusCode)
-                    {
-                        var fileContent = await response.Content.ReadAsByteArrayAsync();
-                        await File.WriteAllBytesAsync(packagePath, fileContent);
-                        downloadSuccess = true;
-                        _consoleUIService.ShowSuccess("✅ Podman安装包下载完成");
-                    }
-                    else
-                    {
-                        _consoleUIService.ShowError($"❌ GitHub下载也失败，HTTP状态码: {response.StatusCode}");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "从GitHub下载Podman安装包时发生异常");
-                    _consoleUIService.ShowError($"❌ GitHub下载失败: {ex.Message}");
-                }
-            }
-
-            // 如果下载都失败了，提示用户手动下载
-            if (!downloadSuccess)
-            {
-                _consoleUIService.ShowError("❌ 无法自动下载Podman安装包");
-                _consoleUIService.ShowInfo("💡 请手动从以下地址下载并安装Podman:");
-                _consoleUIService.ShowInfo($"  官网地址: https://github.com/containers/podman/releases");
-                _consoleUIService.ShowInfo($"  GitHub地址: https://github.com/containers/podman/releases");
-                _consoleUIService.ShowInfo("💡 安装完成后请重新运行此命令");
+                _logger.LogError(ex, "下载 Podman 安装包失败");
+                _consoleUIService.ShowError($"❌ 无法自动下载 Podman 安装包: {ex.Message}");
+                _consoleUIService.ShowInfo($"💡 请手动下载: {downloadUrl}");
                 return false;
             }
 
@@ -1552,6 +1523,49 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
     /// <summary>
     /// 执行命令并等待完成
     /// </summary>
+    private async Task<string?> ExecuteCommandWithOutputAsync(string command)
+    {
+        try
+        {
+            using var process = new Process();
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                process.StartInfo.FileName = "cmd.exe";
+                process.StartInfo.Arguments = $"/c {command}";
+            }
+            else
+            {
+                process.StartInfo.FileName = "/bin/bash";
+                process.StartInfo.Arguments = $"-c \"{command}\"";
+            }
+
+            process.StartInfo.UseShellExecute = false;
+            process.StartInfo.RedirectStandardOutput = true;
+            process.StartInfo.RedirectStandardError = true;
+            process.Start();
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                return null;
+            }
+            await outputTask;
+            await errorTask;
+            return process.ExitCode == 0 ? await outputTask : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "执行命令失败: {Command}", command);
+            return null;
+        }
+    }
+
     private async Task<bool> ExecuteCommandAsync(string command)
     {
         try

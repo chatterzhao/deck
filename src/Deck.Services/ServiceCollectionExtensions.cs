@@ -11,6 +11,11 @@ public static class ServiceCollectionExtensions
     {
         // 添加HttpClient服务
         services.AddHttpClient();
+        services.AddHttpClient("deck-download", client => client.Timeout = Timeout.InfiniteTimeSpan);
+        services.AddSingleton<IHttpDownloader>(provider => new HttpDownloader(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient("deck-download"),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<HttpDownloader>>()));
+        services.AddSingleton<IPodmanRootfsService, PodmanRootfsService>();
         
         // 添加核心服务
         services.AddSingleton<IUserInteractionPolicy, UserInteractionPolicy>();

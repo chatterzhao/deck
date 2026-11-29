@@ -150,6 +150,15 @@ your-project/
 | `deck registry test/status/configure` | HTTP 探测 + 项目配置写入 | 实测国内源、更新项目首选源（Kiri 不支持全局镜像配置） | 哪个镜像源当前可用、模板应使用哪个前缀 |
 | `deck --help` / `deck <command> --help` | `<engine> --help` | 查看 Deck 的参数和交互契约 | Deck 特有的配置与生命周期选项 |
 
+## 🌐 网络韧性与缓存
+
+Deck 对不同类型的下载采用不同策略：
+
+- **Podman rootfs 与安装包**：Deck 使用 HTTP 下载器，支持 4 次指数退避重试、HTTP Range 断点续传、60 秒读取超时、`.part` 临时文件和原子落盘；文件缓存在 `~/.deck/cache/podman-rootfs/` 与 `~/.deck/cache/podman-installer/`。rootfs 下载失败时回退到 `podman machine init` 自带下载。
+- **Git 模板**：按 `remoteTemplates.branch` 配置分支进行浅克隆，只稀疏检出 `templates`；Git 使用低网速阈值，克隆失败最多重试 3 次并清理不完整临时目录。
+- **容器镜像**：由 Podman/Docker 分层拉取并缓存；模板通过 `DOCKER_REGISTRY` 使用项目首选镜像源，Kiri 不支持全局 `daemon.json` 镜像配置。
+- **镜像源探测**：并行测试候选源，单个源 8 秒超时；`deck registry configure` 只更新项目首选源，不修改引擎全局配置。
+
 ## 📚 使用指南
 
 ### 智能清理功能详解
