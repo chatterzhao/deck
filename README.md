@@ -85,7 +85,7 @@ cd my-project
 ```
 
 ### 执行 deck start 命令
-> 注意：deck start 命令必须在项目根目录（my-project）比如 `weichat/` 下运行，因为它会自动创建 .deck 目录，并自动把根目录挂在到容器的 workspace。此命令会自动尝试安装 podman 或 docker 并启动，如果您想手工安装或者自动安装失败，请先手工安装 [podman](https://podman.io) 和 [podman-compose](https://github.com/containers/podman-compose) 或 [docker](https://www.docker.com) 和 [docker-compose](https://docs.docker.com/compose/)
+> 注意：deck start 命令必须在项目根目录（my-project）比如 `weichat/` 下运行，因为它会自动创建 .deck 目录，并自动把根目录挂在到容器的 workspace。此命令会自动尝试安装 podman 或 docker 并启动，如果您想手工安装或者自动安装失败，请先手工安装 [podman](https://podman.io) 和 `podman compose` provider、[podman-compose](https://github.com/containers/podman-compose)，或 [docker](https://www.docker.com) 和 [docker-compose](https://docs.docker.com/compose/)。使用 `--workflow build --no-interactive` 直接构建模板时，必须同时指定 `--environment dev|test|prod`。
 ```bash
 # 在终端应用执行命令启动交互式环境选择
 deck start
