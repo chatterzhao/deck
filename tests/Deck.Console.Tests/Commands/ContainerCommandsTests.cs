@@ -2,6 +2,7 @@ using Deck.Console.Commands;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Services;
+using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
@@ -85,7 +86,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName);
         
         // For now, just verify the setup was called
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Stop"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.StopContainerAsync(imageName, false), Times.Once);
@@ -155,12 +156,43 @@ public class ContainerCommandsTests
         _mockInteractiveSelection.Verify(
             x => x.ShowSingleSelectionAsync(It.IsAny<InteractiveSelector<SelectableOption>>(), null, default),
             Times.Once);
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync("image1"), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync("image1"), Times.Exactly(2));
         _mockContainerService.Verify(x => x.GetContainerInfoAsync("image1"), Times.Once);
         _mockContainerService.Verify(x => x.StopContainerAsync("image1", false), Times.Once);
     }
 
     #endregion
+
+    [Fact]
+    public async Task StopCommand_ShouldPreferContainerNameFromMetadata()
+    {
+        const string imageName = "test-image";
+        const string containerName = "compose-container";
+        var command = new StopCommand(
+            _mockConsoleDisplay.Object,
+            _mockInteractiveSelection.Object,
+            _mockLoggingService.Object,
+            _mockDirectoryManagement.Object,
+            _mockGlobalExceptionHandler.Object,
+            _mockContainerService.Object);
+
+        _mockDirectoryManagement.Setup(x => x.GetImageByNameAsync(imageName))
+            .ReturnsAsync(new ConfigurationOption
+            {
+                Name = imageName,
+                Metadata = new ImageMetadata { ContainerName = containerName }
+            });
+        _mockContainerService.Setup(x => x.GetContainerInfoAsync(containerName))
+            .ReturnsAsync(new Deck.Core.Models.ContainerInfo { Name = containerName });
+        _mockContainerService.Setup(x => x.StopContainerAsync(containerName, false))
+            .ReturnsAsync(new StopContainerResult { Success = true });
+
+        var result = await command.ExecuteAsync(imageName);
+
+        result.Should().BeTrue();
+        _mockContainerService.Verify(x => x.StopContainerAsync(containerName, false), Times.Once);
+        _mockContainerService.Verify(x => x.StopContainerAsync(imageName, false), Times.Never);
+    }
 
     #region RestartCommand Tests
 
@@ -204,7 +236,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName);
 
         // Assert
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Restart"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.RestartContainerAsync(imageName), Times.Once);
@@ -256,7 +288,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName);
 
         // Assert
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Restart"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync($"{imageName}-dev"), Times.Once);
@@ -306,7 +338,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName, false);
 
         // Assert
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Logs"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerLogsAsync(imageName, 100, false), Times.Once);
@@ -357,7 +389,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName, false);
 
         // Assert
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Logs"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync($"{imageName}-dev"), Times.Once);
@@ -403,7 +435,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName, true);
 
         // Assert
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Logs"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerLogsAsync(imageName, 0, true), Times.Once);
@@ -449,7 +481,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName);
 
         // Assert
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Shell"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.IsContainerRunningAsync(imageName), Times.Once);
@@ -498,7 +530,7 @@ public class ContainerCommandsTests
         var result = await command.ExecuteAsync(imageName);
 
         // Assert
-        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
+        _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Exactly(2));
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Shell"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync($"{imageName}-dev"), Times.Once);

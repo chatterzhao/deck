@@ -167,6 +167,13 @@ public class ShellCommand : ContainerCommandBase
     {
         try
         {
+            var configuredName = await GetConfiguredContainerNameAsync(imageName);
+            if (!string.IsNullOrWhiteSpace(configuredName) &&
+                await _containerService.GetContainerInfoAsync(configuredName) != null)
+            {
+                return configuredName;
+            }
+
             // 首先尝试使用镜像名称作为容器名称
             var directNameContainer = await _containerService.GetContainerInfoAsync(imageName);
             if (directNameContainer != null)

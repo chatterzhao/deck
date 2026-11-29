@@ -130,6 +130,12 @@ public abstract class ContainerCommandBase : IContainerCommand
         }
     }
 
+    protected async Task<string?> GetConfiguredContainerNameAsync(string imageName)
+    {
+        var image = await DirectoryManagement.GetImageByNameAsync(imageName);
+        return image?.Metadata?.ContainerName;
+    }
+
     /// <summary>
     /// 显示容器引擎命令提示
     /// </summary>

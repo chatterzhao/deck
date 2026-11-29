@@ -1,6 +1,9 @@
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Core.Serialization;
 using Microsoft.Extensions.Logging;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Deck.Services;
 
@@ -136,6 +139,21 @@ public class ResourceCleanupService : IResourceCleanupService
             ? await FindRelatedImagesAsync(request.ResourceName, cancellationToken)
             : new List<string>();
 
+        if (request.ResourceType == UnifiedResourceType.Images)
+        {
+            var (containerName, imageReference) = await GetConfiguredReferencesAsync(request.ResourceName, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(containerName) &&
+                !containers.Contains(containerName, StringComparer.OrdinalIgnoreCase))
+            {
+                containers.Add(containerName);
+            }
+            if (!string.IsNullOrWhiteSpace(imageReference) &&
+                !images.Contains(imageReference, StringComparer.OrdinalIgnoreCase))
+            {
+                images.Add(imageReference);
+            }
+        }
+
         if (!request.DryRun)
         {
             var productionContainers = containers.Where(IsProductionContainerName).ToList();
@@ -262,6 +280,36 @@ public class ResourceCleanupService : IResourceCleanupService
         }
 
         return removeResult.IsSuccess;
+    }
+
+    private async Task<(string? ContainerName, string? ImageReference)> GetConfiguredReferencesAsync(
+        string resourceName,
+        CancellationToken cancellationToken)
+    {
+        var resourcePath = GetResourcePath(UnifiedResourceType.Images, resourceName);
+        var metadataPath = Path.Combine(resourcePath, ".deck-metadata");
+        var composePath = Path.Combine(resourcePath, "compose.yaml");
+        string? containerName = null;
+        string? imageReference = null;
+
+        if (File.Exists(metadataPath))
+        {
+            var json = await File.ReadAllTextAsync(metadataPath, cancellationToken);
+            var metadata = JsonSerializer.Deserialize(json, DeckJsonSerializerContext.Default.ImageMetadata);
+            containerName = metadata?.ContainerName;
+        }
+
+        if (File.Exists(composePath))
+        {
+            var compose = await File.ReadAllTextAsync(composePath, cancellationToken);
+            var match = Regex.Match(compose, @"^\s*image:\s*[""']?([^""'\s#]+)", RegexOptions.Multiline);
+            if (match.Success)
+            {
+                imageReference = match.Groups[1].Value;
+            }
+        }
+
+        return (containerName, imageReference);
     }
 
     private async Task<string> GetEngineCommandAsync(CancellationToken cancellationToken)
