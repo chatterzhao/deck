@@ -10,6 +10,9 @@ namespace Deck.Console.Tests.Commands;
 
 public class CustomCommandTests
 {
+    private static readonly string CustomConfigPath = Path.Combine("/project", ".deck", "custom", "my-node");
+    private static readonly string CustomComposePath = Path.Combine(CustomConfigPath, "compose.yaml");
+
     private readonly Mock<IConsoleDisplay> _consoleDisplay = new();
     private readonly Mock<IInteractiveSelectionService> _interactiveSelection = new();
     private readonly Mock<IDirectoryManagementService> _directoryManagement = new();
@@ -22,7 +25,7 @@ public class CustomCommandTests
     {
         _loggingService.Setup(x => x.GetLogger(It.IsAny<string>())).Returns(_logger.Object);
         _directoryManagement.Setup(x => x.GetCustomConfigPath(It.IsAny<string>()))
-            .Returns<string>(name => Path.Combine("/project/.deck/custom", name));
+            .Returns<string>(name => Path.Combine("/project", ".deck", "custom", name));
         _directoryManagement.Setup(x => x.GenerateUniqueCustomName(It.IsAny<string>()))
             .Returns<string>(name => name + "-custom");
 
@@ -91,7 +94,7 @@ public class CustomCommandTests
     public async Task ExecuteCreateAsync_WhenConfigurationExists_ShouldNotOverwrite()
     {
         SetupTemplates(CreateTemplate("nodejs-default"));
-        _fileSystem.Setup(x => x.DirectoryExists("/project/.deck/custom/my-node")).Returns(true);
+        _fileSystem.Setup(x => x.DirectoryExists(CustomConfigPath)).Returns(true);
 
         var result = await _command.ExecuteCreateAsync("my-node", "nodejs");
 
@@ -119,14 +122,14 @@ public class CustomCommandTests
     [Fact]
     public async Task ExecuteEditAsync_WithExistingConfiguration_ShouldShowPathAndFiles()
     {
-        SetupCustom(CreateCustom("my-node", "/project/.deck/custom/my-node"));
-        _fileSystem.Setup(x => x.FileExists("/project/.deck/custom/my-node/compose.yaml")).Returns(true);
+        SetupCustom(CreateCustom("my-node", CustomConfigPath));
+        _fileSystem.Setup(x => x.FileExists(CustomComposePath)).Returns(true);
 
         var result = await _command.ExecuteEditAsync("my-node");
 
         result.Should().BeTrue();
-        _consoleDisplay.Verify(x => x.ShowSuccess("配置目录: /project/.deck/custom/my-node"), Times.Once);
-        _consoleDisplay.Verify(x => x.ShowInfo("  ✅ /project/.deck/custom/my-node/compose.yaml"), Times.Once);
+        _consoleDisplay.Verify(x => x.ShowSuccess($"配置目录: {CustomConfigPath}"), Times.Once);
+        _consoleDisplay.Verify(x => x.ShowInfo($"  ✅ {CustomComposePath}"), Times.Once);
     }
 
     [Fact]

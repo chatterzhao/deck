@@ -354,7 +354,7 @@ podman system prune -f
 
 ## 🛠️ 系统要求
 
-- **容器引擎**: Docker 或 Podman（推荐）
+- **容器引擎**: Docker、Podman 或 Kiri（Kiri 通过 Docker context 接入）
 - **操作系统**: 
   - Windows 10/11 (x64/ARM64)
   - macOS 10.15+ (Intel/Apple Silicon)
@@ -365,6 +365,8 @@ podman system prune -f
 我们欢迎社区贡献！
 
 ### 开发环境搭建
+
+从源码构建和运行测试需要 **.NET 10 SDK**（.NET 10 LTS）。
 
 ```bash
 # 克隆仓库

@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -35,10 +35,10 @@
     <RepositoryUrl>https://github.com/chatterzhao/deck.git</RepositoryUrl>
   </PropertyGroup>
 
-  <!-- Package version management for .NET 9 -->
+  <!-- Package version management for .NET 10 -->
   <PropertyGroup>
-    <MicrosoftExtensionsVersion>9.0.0</MicrosoftExtensionsVersion>
-    <SystemTextJsonVersion>9.0.0</SystemTextJsonVersion>
+    <MicrosoftExtensionsVersion>10.0.0</MicrosoftExtensionsVersion>
+    <SystemTextJsonVersion>10.0.0</SystemTextJsonVersion>
     <SystemCommandLineVersion>2.0.0-beta4.22272.1</SystemCommandLineVersion>
     
     <!-- Additional packages for enhanced functionality -->
