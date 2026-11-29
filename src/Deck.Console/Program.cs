@@ -136,6 +136,11 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         }
 
         interactionPolicy.PreferredEngine = normalizedEngine == "auto" ? null : normalizedEngine;
+        // Kiri 以 docker context 暴露 Docker API；仅在当前进程内生效，避免污染用户全局默认 context
+        if (normalizedEngine == "kiri")
+        {
+            Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "kiri");
+        }
         interactionPolicy.AssumeYes = yes;
         interactionPolicy.NonInteractive = noInteractive;
         interactionPolicy.TargetType = null;

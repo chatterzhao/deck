@@ -74,6 +74,11 @@ public class ContainerEngineInfo
     public string Version { get; set; } = string.Empty;
 
     /// <summary>
+    /// Docker context 名称（如 kiri）；未指定时为 null
+    /// </summary>
+    public string? Context { get; set; }
+
+    /// <summary>
     /// 是否可用
     /// </summary>
     public bool IsAvailable { get; set; }

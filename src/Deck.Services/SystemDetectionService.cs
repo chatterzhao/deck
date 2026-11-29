@@ -501,7 +501,10 @@ public class SystemDetectionService : ISystemDetectionService
                     Type = type,
                     Version = output.Trim().Split('\n')[0], // 取第一行作为版本信息
                     IsAvailable = true,
-                    InstallPath = command
+                    InstallPath = command,
+                    Context = type == ContainerEngineType.Docker
+                        ? Environment.GetEnvironmentVariable("DOCKER_CONTEXT")
+                        : null
                 };
 
                 // 对于 Podman，还需要检查 machine 状态 (仅限 macOS/Windows)
@@ -529,7 +532,9 @@ public class SystemDetectionService : ISystemDetectionService
                     !await IsCommandAvailableAsync(command, "info"))
                 {
                     engineInfo.IsAvailable = false;
-                    engineInfo.ErrorMessage = "检测到 Docker CLI，但 Docker/Kiri 引擎未运行，请先启动 Docker Desktop 或 Kiri";
+                    engineInfo.ErrorMessage = string.IsNullOrEmpty(engineInfo.Context)
+                        ? "检测到 Docker CLI，但 Docker/Kiri 引擎未运行，请先启动 Docker Desktop 或 Kiri"
+                        : $"检测到 Docker CLI，但 context '{engineInfo.Context}' 对应的引擎未运行，请先启动 Kiri";
                 }
 
                 return engineInfo;

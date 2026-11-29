@@ -55,13 +55,13 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
                 };
             }
 
-            if (!await ExecuteCommandAsync("docker context use kiri"))
+            if (!await EnsureKiriContextAsync())
             {
                 return new ContainerEngineInfo
                 {
                     Type = ContainerEngineType.Docker,
                     IsAvailable = false,
-                    ErrorMessage = "无法切换 Docker context，请手动执行: docker context use kiri"
+                    ErrorMessage = "未找到 kiri Docker context，请启动 Kiri 应用后重试（docker context ls 中应存在 kiri）"
                 };
             }
         }
@@ -249,9 +249,9 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
                 await ExecuteCommandAsync("open -a Kiri");
             }
 
-            if (!await ExecuteCommandAsync("docker context use kiri"))
+            if (!await EnsureKiriContextAsync())
             {
-                _consoleUIService.ShowError("无法切换 Docker context，请手动执行: docker context use kiri");
+                _consoleUIService.ShowError("未找到 kiri Docker context，请启动 Kiri 应用后重试");
                 return false;
             }
 
@@ -292,9 +292,9 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
                 await ExecuteCommandAsync("open -a Kiri");
             }
 
-            if (!await ExecuteCommandAsync("docker context use kiri"))
+            if (!await EnsureKiriContextAsync())
             {
-                _consoleUIService.ShowWarning("Kiri 已安装，但无法切换 Docker context；请手动执行: docker context use kiri");
+                _consoleUIService.ShowWarning("Kiri 已安装，但未找到 kiri Docker context；请启动 Kiri 后重试");
                 return false;
             }
         }
@@ -588,7 +588,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
 
         if (engine == "kiri")
         {
-            _consoleUIService.ShowInfo("   安装后打开 Kiri，并执行: docker context use kiri");
+            _consoleUIService.ShowInfo("   安装并启动 Kiri 后执行: deck start --engine kiri（deck 会使用 kiri context，不修改全局默认 context）");
         }
     }
 
@@ -1517,6 +1517,21 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 确认 kiri context 存在，并将 DOCKER_CONTEXT 限定在当前 deck 进程及其子进程，
+    /// 避免修改用户全局默认 context
+    /// </summary>
+    private async Task<bool> EnsureKiriContextAsync()
+    {
+        if (!await ExecuteCommandAsync("docker context inspect kiri"))
+        {
+            return false;
+        }
+
+        Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "kiri");
+        return true;
     }
 
     /// <summary>

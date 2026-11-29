@@ -180,7 +180,10 @@ public class DoctorCommand
             
             var containerEngine = await _systemDetectionService.DetectContainerEngineAsync();
             var status = containerEngine.IsAvailable ? "✅ 可用" : "❌ 不可用";
-            _consoleDisplay.ShowInfo($"  容器引擎: {containerEngine.Type} - {status}");
+            var engineDisplay = containerEngine.Type == ContainerEngineType.Docker && !string.IsNullOrEmpty(containerEngine.Context)
+                ? $"Docker (context: {containerEngine.Context})"
+                : containerEngine.Type.ToString();
+            _consoleDisplay.ShowInfo($"  容器引擎: {engineDisplay} - {status}");
             
             if (!string.IsNullOrEmpty(containerEngine.Version))
             {

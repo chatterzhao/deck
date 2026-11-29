@@ -13,7 +13,8 @@ namespace Deck.Services.Tests;
 public class ResourceCleanupServiceTests
 {
     private const string ResourceName = "demo-1-20250101-0000-dev";
-    private const string ResourcePath = ".deck/images/" + ResourceName;
+    private static readonly string ImagesResourcePath = Path.Combine(".deck", "images", ResourceName);
+    private static readonly string CustomResourcePath = Path.Combine(".deck", "custom", "my-config");
 
     private readonly Mock<IFileSystemService> _fileSystemMock;
     private readonly Mock<IProcessRunner> _processRunnerMock;
@@ -118,7 +119,7 @@ public class ResourceCleanupServiceTests
 
         removedCommands.Should().Contain($"rm -f {ResourceName}");
         removedCommands.Should().Contain($"rmi -f localhost/{ResourceName}:latest");
-        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ResourcePath, true), Times.Once);
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ImagesResourcePath, true), Times.Once);
     }
 
     [Fact]
@@ -142,7 +143,7 @@ public class ResourceCleanupServiceTests
         result.RemovedContainers.Should().BeEmpty();
         result.RemovedImages.Should().BeEmpty();
         result.ConfigDirectoryRemoved.Should().BeTrue();
-        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ResourcePath, true), Times.Once);
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ImagesResourcePath, true), Times.Once);
     }
 
     [Fact]
@@ -264,9 +265,9 @@ public class ResourceCleanupServiceTests
     public async Task CleanupAsync_ForCustomResource_ShouldOnlyDeleteConfigDirectory()
     {
         // Arrange
-        _fileSystemMock.Setup(fileSystem => fileSystem.DirectoryExists(".deck/custom/my-config")).Returns(true);
+        _fileSystemMock.Setup(fileSystem => fileSystem.DirectoryExists(CustomResourcePath)).Returns(true);
         _fileSystemMock
-            .Setup(fileSystem => fileSystem.SafeDeleteDirectoryAsync(".deck/custom/my-config", true))
+            .Setup(fileSystem => fileSystem.SafeDeleteDirectoryAsync(CustomResourcePath, true))
             .ReturnsAsync(true);
 
         // Act
@@ -323,9 +324,9 @@ public class ResourceCleanupServiceTests
 
     private void SetupConfigDirectoryExists()
     {
-        _fileSystemMock.Setup(fileSystem => fileSystem.DirectoryExists(ResourcePath)).Returns(true);
+        _fileSystemMock.Setup(fileSystem => fileSystem.DirectoryExists(ImagesResourcePath)).Returns(true);
         _fileSystemMock
-            .Setup(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ResourcePath, true))
+            .Setup(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ImagesResourcePath, true))
             .ReturnsAsync(true);
     }
 
