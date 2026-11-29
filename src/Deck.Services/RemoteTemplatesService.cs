@@ -38,6 +38,7 @@ public class RemoteTemplatesService : IRemoteTemplatesService
             // 获取配置
             var config = await _configurationService.GetConfigAsync();
             var repoUrl = config?.RemoteTemplates?.Repository ?? DefaultTemplateRepo;
+            var branch = config?.RemoteTemplates?.Branch ?? "main";
             
             if (string.IsNullOrEmpty(repoUrl))
             {
@@ -59,7 +60,7 @@ public class RemoteTemplatesService : IRemoteTemplatesService
             Directory.CreateDirectory(TemplatesDir);
             
             // 执行Git同步
-            result = await PerformGitSyncAsync(repoUrl, forceUpdate);
+            result = await PerformGitSyncAsync(repoUrl, branch, forceUpdate);
                 
             return result;
         }
@@ -224,42 +225,36 @@ public class RemoteTemplatesService : IRemoteTemplatesService
     /// <summary>
     /// 执行Git同步操作 - 简化版实现
     /// </summary>
-    private async Task<SyncResult> PerformGitSyncAsync(string repoUrl, bool forceUpdate)
+    private async Task<SyncResult> PerformGitSyncAsync(string repoUrl, string branch, bool forceUpdate)
     {
         var result = new SyncResult();
         var tempDir = Path.Combine(Path.GetTempPath(), $"deck-templates-{Guid.NewGuid():N}");
+        string? cloneDir = null;
         
         try
         {
             Directory.CreateDirectory(tempDir);
             _logger.LogDebug("使用临时目录: {TempDir}", tempDir);
             
-            // Git clone with sparse checkout for templates directory only
-            var cloneResult = await RunGitCommandAsync(
-                $"clone --no-checkout --filter=blob:none {repoUrl} {tempDir}");
-                
-            if (!cloneResult.IsSuccess)
+            // 使用配置分支浅克隆，减少历史与无关文件下载
+            cloneDir = await CloneRepositoryAsync(repoUrl, branch, tempDir);
+            if (cloneDir == null)
             {
                 result.Success = false;
-                result.SyncLogs.Add($"Git克隆失败: {cloneResult.ErrorMessage}");
+                result.SyncLogs.Add("Git 克隆失败");
                 return result;
             }
-            
+
             // Configure sparse checkout for templates directory
             var sparseResult = await RunGitCommandAsync(
-                "sparse-checkout init --cone", tempDir);
-                
+                "sparse-checkout init --cone", cloneDir);
+
             if (sparseResult.IsSuccess)
             {
-                await RunGitCommandAsync("sparse-checkout set templates", tempDir);
+                await RunGitCommandAsync("sparse-checkout set templates", cloneDir);
             }
-            
-            // Checkout main or master branch
-            var checkoutResult = await RunGitCommandAsync("checkout main", tempDir);
-            if (!checkoutResult.IsSuccess)
-            {
-                checkoutResult = await RunGitCommandAsync("checkout master", tempDir);
-            }
+
+            var checkoutResult = await RunGitCommandAsync($"checkout {QuoteArgument(branch)}", cloneDir);
             
             if (!checkoutResult.IsSuccess)
             {
@@ -269,7 +264,7 @@ public class RemoteTemplatesService : IRemoteTemplatesService
             }
             
             // Validate and copy templates
-            var templatesSourceDir = Path.Combine(tempDir, "templates");
+            var templatesSourceDir = Path.Combine(cloneDir, "templates");
             if (!Directory.Exists(templatesSourceDir))
             {
                 result.Success = false;
@@ -319,6 +314,61 @@ public class RemoteTemplatesService : IRemoteTemplatesService
         }
     }
 
+    private async Task<string?> CloneRepositoryAsync(string repoUrl, string branch, string parentDirectory)
+    {
+        var branches = branch.Equals("master", StringComparison.OrdinalIgnoreCase)
+            ? new[] { branch }
+            : new[] { branch, "master" };
+
+        foreach (var candidateBranch in branches)
+        {
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                var cloneDirectory = Path.Combine(parentDirectory, $"clone-{attempt}");
+                GitOperationResult? cloneResult = null;
+                try
+                {
+                    cloneResult = await RunGitCommandAsync(
+                        $"clone --depth 1 --single-branch --branch {QuoteArgument(candidateBranch)} " +
+                        $"--no-checkout --filter=blob:none {QuoteArgument(repoUrl)} {QuoteArgument(cloneDirectory)}");
+                    if (cloneResult?.IsSuccess == true)
+                    {
+                        return cloneDirectory;
+                    }
+                }
+                finally
+                {
+                    if (Directory.Exists(cloneDirectory) && cloneResult == null)
+                    {
+                        DeleteDirectoryTree(cloneDirectory);
+                    }
+                }
+
+                _logger.LogWarning("Git 克隆失败 {Repo} 分支 {Branch}，第 {Attempt}/3 次: {Error}",
+                    repoUrl, candidateBranch, attempt, cloneResult?.ErrorMessage ?? "未知错误");
+                DeleteDirectoryTree(cloneDirectory);
+
+                if ((cloneResult?.ErrorMessage ?? string.Empty).Contains("Remote branch", StringComparison.OrdinalIgnoreCase) ||
+                    (cloneResult?.ErrorMessage ?? string.Empty).Contains("remote ref", StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                if (attempt < 3)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt - 1)));
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string QuoteArgument(string value)
+    {
+        return "\"" + value.Replace("\"", "\\\"") + "\"";
+    }
+
     private static void DeleteDirectoryTree(string path)
     {
         if (!Directory.Exists(path))
@@ -350,7 +400,7 @@ public class RemoteTemplatesService : IRemoteTemplatesService
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = "git",
-                    Arguments = arguments,
+                    Arguments = $"-c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60 {arguments}",
                     WorkingDirectory = workingDirectory ?? Environment.CurrentDirectory,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
