@@ -126,21 +126,13 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         bool yes,
         bool noInteractive) =>
     {
-        var interactionPolicy = services.GetRequiredService<IUserInteractionPolicy>();
-        var normalizedEngine = engine?.Trim().ToLowerInvariant();
-        if (normalizedEngine is not (null or "auto" or "kiri" or "podman" or "docker"))
+        if (!TryConfigureEngine(services, engine))
         {
-            services.GetRequiredService<IConsoleDisplay>().ShowError("--engine 仅支持 auto、kiri、podman、docker");
             Environment.Exit(1);
             return;
         }
 
-        interactionPolicy.PreferredEngine = normalizedEngine == "auto" ? null : normalizedEngine;
-        // Kiri 以 docker context 暴露 Docker API；仅在当前进程内生效，避免污染用户全局默认 context
-        if (normalizedEngine == "kiri")
-        {
-            Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "kiri");
-        }
+        var interactionPolicy = services.GetRequiredService<IUserInteractionPolicy>();
         interactionPolicy.AssumeYes = yes;
         interactionPolicy.NonInteractive = noInteractive;
         interactionPolicy.TargetType = null;
@@ -240,12 +232,19 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
     
     // 添加 stop 命令
     var stopImageNameArg = new Argument<string?>("image-name") { Description = "镜像名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var stopEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var stopCommand = new Command("stop", "停止开发环境")
     {
-        stopImageNameArg
+        stopImageNameArg,
+        stopEngineOption
     };
-    stopCommand.SetHandler(async (string? imageName) =>
+    stopCommand.SetHandler(async (string? imageName, string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Stop");
         logger.LogInformation("Stop command called with image-name: {ImageName}", imageName ?? "interactive-select");
         
@@ -263,17 +262,24 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         {
             Environment.Exit(1);
         }
-    }, stopImageNameArg);
+    }, stopImageNameArg, stopEngineOption);
     rootCommand.AddCommand(stopCommand);
     
     // 添加 restart 命令
     var restartImageNameArg = new Argument<string?>("image-name") { Description = "镜像名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var restartEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var restartCommand = new Command("restart", "重启开发环境")
     {
-        restartImageNameArg
+        restartImageNameArg,
+        restartEngineOption
     };
-    restartCommand.SetHandler(async (string? imageName) =>
+    restartCommand.SetHandler(async (string? imageName, string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Restart");
         logger.LogInformation("Restart command called with image-name: {ImageName}", imageName ?? "interactive-select");
         
@@ -291,19 +297,26 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         {
             Environment.Exit(1);
         }
-    }, restartImageNameArg);
+    }, restartImageNameArg, restartEngineOption);
     rootCommand.AddCommand(restartCommand);
     
     // 添加 logs 命令
     var logsImageNameArg = new Argument<string?>("image-name") { Description = "镜像名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
     var logsFollowOption = new Option<bool>(["--follow", "-f"], "实时跟踪日志");
+    var logsEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var logsCommand = new Command("logs", "查看容器日志")
     {
         logsImageNameArg,
-        logsFollowOption
+        logsFollowOption,
+        logsEngineOption
     };
-    logsCommand.SetHandler(async (string? imageName, bool follow) =>
+    logsCommand.SetHandler(async (string? imageName, bool follow, string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Logs");
         logger.LogInformation("Logs command called with image-name: {ImageName}, follow: {Follow}", imageName ?? "interactive-select", follow);
         
@@ -320,17 +333,24 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         {
             Environment.Exit(1);
         }
-    }, logsImageNameArg, logsFollowOption);
+    }, logsImageNameArg, logsFollowOption, logsEngineOption);
     rootCommand.AddCommand(logsCommand);
     
     // 添加 shell 命令
     var shellImageNameArg = new Argument<string?>("image-name") { Description = "镜像名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var shellEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var shellCommand = new Command("shell", "进入容器 shell")
     {
-        shellImageNameArg
+        shellImageNameArg,
+        shellEngineOption
     };
-    shellCommand.SetHandler(async (string? imageName) =>
+    shellCommand.SetHandler(async (string? imageName, string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Shell");
         logger.LogInformation("Shell command called with image-name: {ImageName}", imageName ?? "interactive-select");
         
@@ -348,7 +368,7 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         {
             Environment.Exit(1);
         }
-    }, shellImageNameArg);
+    }, shellImageNameArg, shellEngineOption);
     rootCommand.AddCommand(shellCommand);
     
     // 添加 images 命令
@@ -361,9 +381,18 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
     AddTemplatesCommand(rootCommand, services);
     
     // 添加 doctor 命令
-    var doctorCommand = new Command("doctor", "系统诊断检查");
-    doctorCommand.SetHandler(async () =>
+    var doctorEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
+    var doctorCommand = new Command("doctor", "系统诊断检查")
     {
+        doctorEngineOption
+    };
+    doctorCommand.SetHandler(async (string? engine) =>
+    {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Doctor");
         logger.LogInformation("Doctor command called");
         
@@ -380,19 +409,24 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         {
             Environment.Exit(1);
         }
-    });
+    }, doctorEngineOption);
     rootCommand.AddCommand(doctorCommand);
     
     // 添加 clean 命令
-    var cleanKeepOption = new Option<int>(["--keep", "-k"], () => 5, "保留最新镜像数量");
-    var cleanCommand = new Command("clean", "三层配置清理选择")
+    var cleanEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
+    var cleanCommand = new Command("clean", "选择清理 Images 或 Custom 配置")
     {
-        cleanKeepOption
+        cleanEngineOption
     };
-    cleanCommand.SetHandler(async (int keepCount) =>
+    cleanCommand.SetHandler(async (string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Clean");
-        logger.LogInformation("Clean command called with keep-count: {KeepCount}", keepCount);
+        logger.LogInformation("Clean command called");
         
         var consoleDisplay = services.GetRequiredService<IConsoleDisplay>();
         var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
@@ -402,13 +436,13 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         var loggingService = services.GetRequiredService<ILoggingService>();
 
         var command = new CleanCommand(consoleDisplay, interactiveSelection, cleaningService, directoryManagement, resourceCleanupService, loggingService);
-        var success = await command.ExecuteAsync(keepCount);
+        var success = await command.ExecuteAsync();
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    }, cleanKeepOption);
+    }, cleanEngineOption);
     rootCommand.AddCommand(cleanCommand);
     
     // 添加 install 命令
@@ -481,7 +515,7 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
     var registryMirrorArg = new Argument<string?>("mirror") { Description = "首选镜像源 (可选)", Arity = ArgumentArity.ZeroOrOne };
     var registryYesOption = new Option<bool>("--yes") { Description = "自动选择最快可用源并跳过确认" };
     var registryNonInteractiveOption = new Option<bool>("--no-interactive") { Description = "禁止交互" };
-    var registryConfigureCommand = new Command("configure", "配置 Kiri 和项目镜像源")
+    var registryConfigureCommand = new Command("configure", "配置项目镜像源")
     {
         registryMirrorArg,
         registryYesOption,
@@ -507,13 +541,20 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
     // 添加 ps 命令
     var psAllOption = new Option<bool>(["-a", "--all"], "显示所有容器状态（包括未创建）");
     var psEnvOption = new Option<string?>(["--env"], "按环境类型过滤") { Arity = ArgumentArity.ZeroOrOne };
+    var psEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var psCommand = new Command("ps", "列出容器状态")
     {
         psAllOption,
-        psEnvOption
+        psEnvOption,
+        psEngineOption
     };
-    psCommand.SetHandler(async (bool showAll, string? envFilter) =>
+    psCommand.SetHandler(async (bool showAll, string? envFilter, string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Ps");
         logger.LogInformation("Ps command called with showAll: {ShowAll}, envFilter: {EnvFilter}", 
             showAll, envFilter ?? "none");
@@ -523,28 +564,36 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
         var loggingService = services.GetRequiredService<ILoggingService>();
         
-        var command = new PsCommand(consoleDisplay, directoryManagement, interactiveSelection, loggingService);
+        var containerEngineFactory = services.GetRequiredService<IContainerEngineFactory>();
+        var command = new PsCommand(consoleDisplay, directoryManagement, interactiveSelection, loggingService, containerEngineFactory);
         var success = await command.ExecuteAsync(showAll, envFilter);
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    }, psAllOption, psEnvOption);
+    }, psAllOption, psEnvOption, psEngineOption);
     rootCommand.AddCommand(psCommand);
     
     // 添加 rm 命令
     var rmContainerNameArg = new Argument<string?>("container-name") { Description = "容器名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
     var rmForceOption = new Option<bool>(["-f", "--force"], "强制删除（无需确认）");
     var rmAllOption = new Option<bool>(["--all"], "删除所有容器");
+    var rmEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var rmCommand = new Command("rm", "删除容器")
     {
         rmContainerNameArg,
         rmForceOption,
-        rmAllOption
+        rmAllOption,
+        rmEngineOption
     };
-    rmCommand.SetHandler(async (string? containerName, bool force, bool all) =>
+    rmCommand.SetHandler(async (string? containerName, bool force, bool all, string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Rm");
         logger.LogInformation("Rm command called with container: {Container}, force: {Force}, all: {All}", 
             containerName ?? "interactive", force, all);
@@ -554,14 +603,15 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
         var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
         var loggingService = services.GetRequiredService<ILoggingService>();
         
-        var command = new RmCommand(consoleDisplay, directoryManagement, interactiveSelection, loggingService);
+        var containerEngineFactory = services.GetRequiredService<IContainerEngineFactory>();
+        var command = new RmCommand(consoleDisplay, directoryManagement, interactiveSelection, loggingService, containerEngineFactory);
         var success = await command.ExecuteAsync(containerName, force, all);
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    }, rmContainerNameArg, rmForceOption, rmAllOption);
+    }, rmContainerNameArg, rmForceOption, rmAllOption, rmEngineOption);
     rootCommand.AddCommand(rmCommand);
 }
 
@@ -593,12 +643,19 @@ static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
     
     // images clean 子命令
     var imagesCleanKeepOption = new Option<int>(["--keep", "-k"], () => 5, "保留最新镜像数量");
+    var imagesCleanEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var cleanCommand = new Command("clean", "清理旧镜像")
     {
-        imagesCleanKeepOption
+        imagesCleanKeepOption,
+        imagesCleanEngineOption
     };
-    cleanCommand.SetHandler(async (int keepCount) =>
+    cleanCommand.SetHandler(async (int keepCount, string? engine) =>
     {
+        if (!TryConfigureEngine(services, engine))
+        {
+            Environment.Exit(1);
+            return;
+        }
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Images.Clean");
         logger.LogInformation("Images clean command called with keep-count: {KeepCount}", keepCount);
         
@@ -614,7 +671,7 @@ static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
         {
             Environment.Exit(1);
         }
-    }, imagesCleanKeepOption);
+    }, imagesCleanKeepOption, imagesCleanEngineOption);
     imagesCommand.AddCommand(cleanCommand);
     
     // images info 子命令
@@ -727,11 +784,13 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
     
     // custom edit 子命令
     var customEditConfigNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
-    var editCommand = new Command("edit", "编辑自定义配置")
+    var customEditOpenOption = new Option<bool>(["--open"], "使用系统默认程序打开配置文件");
+    var editCommand = new Command("edit", "显示或打开自定义配置")
     {
-        customEditConfigNameArg
+        customEditConfigNameArg,
+        customEditOpenOption
     };
-    editCommand.SetHandler(async (string? configName) =>
+    editCommand.SetHandler(async (string? configName, bool open) =>
     {
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Custom.Edit");
         logger.LogInformation("Custom edit command called with config-name: {ConfigName}", configName ?? "interactive-select");
@@ -743,13 +802,13 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
         var loggingService = services.GetRequiredService<ILoggingService>();
         
         var command = new CustomCommand(consoleDisplay, interactiveSelection, directoryManagement, fileSystem, loggingService);
-        var success = await command.ExecuteEditAsync(configName);
+        var success = await command.ExecuteEditAsync(configName, open);
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    }, customEditConfigNameArg);
+    }, customEditConfigNameArg, customEditOpenOption);
     customCommand.AddCommand(editCommand);
     
     // custom clean 子命令
@@ -887,8 +946,12 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
     templatesCommand.AddCommand(syncCommand);
     
     // templates clean 子命令
-    var cleanCommand = new Command("clean", "清理模板 (不推荐)");
-    cleanCommand.SetHandler(async () =>
+    var templatesCleanYesOption = new Option<bool>(["--yes", "-y"], "跳过清理确认");
+    var cleanCommand = new Command("clean", "清理本地模板缓存")
+    {
+        templatesCleanYesOption
+    };
+    cleanCommand.SetHandler(async (bool assumeYes) =>
     {
         var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Templates.Clean");
         logger.LogInformation("Templates clean command called");
@@ -902,16 +965,34 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
         var remoteTemplatesService = services.GetRequiredService<IRemoteTemplatesService>();
         
         var command = new TemplatesCommand(consoleDisplay, interactiveSelection, directoryManagement, configurationService, networkService, loggingService, remoteTemplatesService);
-        var success = await command.ExecuteCleanAsync();
+        var success = await command.ExecuteCleanAsync(assumeYes);
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    });
+    }, templatesCleanYesOption);
     templatesCommand.AddCommand(cleanCommand);
     
     rootCommand.AddCommand(templatesCommand);
+}
+
+static bool TryConfigureEngine(IServiceProvider services, string? engine)
+{
+    var normalizedEngine = engine?.Trim().ToLowerInvariant();
+    if (normalizedEngine is not (null or "auto" or "kiri" or "podman" or "docker"))
+    {
+        services.GetRequiredService<IConsoleDisplay>().ShowError("--engine 仅支持 auto、kiri、podman、docker");
+        return false;
+    }
+
+    var interactionPolicy = services.GetRequiredService<IUserInteractionPolicy>();
+    interactionPolicy.PreferredEngine = normalizedEngine == "auto" ? null : normalizedEngine;
+    if (normalizedEngine == "kiri")
+    {
+        Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "kiri");
+    }
+    return true;
 }
 
 static void ShowMainHelp(string programName, string description, string version)
@@ -929,7 +1010,7 @@ static void ShowMainHelp(string programName, string description, string version)
     Console.WriteLine();
     Console.WriteLine("  custom list           列出用户自定义配置");
     Console.WriteLine("  custom create         创建新的自定义配置");
-    Console.WriteLine("  custom edit           编辑自定义配置");
+    Console.WriteLine("  custom edit [name]    显示配置路径（--open 打开文件）");
     Console.WriteLine("  custom clean          清理自定义配置");
     Console.WriteLine();
     Console.WriteLine("  images list           列出已构建镜像");
@@ -940,17 +1021,14 @@ static void ShowMainHelp(string programName, string description, string version)
     Console.WriteLine("  templates list        列出可用模板");
     Console.WriteLine("  templates update      更新远程模板");
     Console.WriteLine("  templates config      显示模板配置");
-    Console.WriteLine("  templates sync        手动同步模板");
-    Console.WriteLine("  templates clean       清理模板 (不推荐)");
+    Console.WriteLine("  templates sync        从远程仓库同步模板");
+    Console.WriteLine("  templates clean       清理本地模板缓存 (--yes)");
     Console.WriteLine();
     Console.WriteLine("  doctor                系统诊断");
-    Console.WriteLine("  clean                 三层配置清理选择");
+    Console.WriteLine("  clean                 选择清理 Images 或 Custom 配置");
     Console.WriteLine("  install podman        安装 Podman");
     Console.WriteLine("  ps                    列出容器状态");
     Console.WriteLine("  rm [container]        删除容器");
-    Console.WriteLine();
-    Console.WriteLine("  help                  显示帮助信息");
-    Console.WriteLine("  version               显示版本信息");
     Console.WriteLine();
     Console.WriteLine("卸载方法:");
     Console.WriteLine("  macOS:    在终端执行 deck-uninstall");
@@ -962,13 +1040,13 @@ static void ShowMainHelp(string programName, string description, string version)
     Console.WriteLine($"  {programName} start                    # 自动检测并启动");
     Console.WriteLine($"  {programName} start tauri              # 启动 Tauri 环境");
     Console.WriteLine($"  {programName} stop my-app-20241215     # 停止指定镜像");
-    Console.WriteLine($"  {programName} logs -f                  # 实时查看日志");
+    Console.WriteLine($"  {programName} logs my-app -f           # 实时查看指定环境日志");
     Console.WriteLine($"  {programName} custom create tauri  # 创建自定义配置");
     Console.WriteLine($"  {programName} ps --all                 # 显示所有容器状态");
     Console.WriteLine($"  {programName} rm my-container          # 删除指定容器");
     Console.WriteLine($"  {programName} install podman           # 安装 Podman");
     Console.WriteLine();
-    Console.WriteLine("更多信息请访问: https://github.com/your-org/deck-tool");
+    Console.WriteLine("更多信息请访问: https://gitee.com/zhaoquan/deck");
     Console.WriteLine();
     Console.WriteLine($"版本: {version}");
 }

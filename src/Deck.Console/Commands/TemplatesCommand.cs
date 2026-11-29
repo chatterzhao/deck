@@ -206,51 +206,31 @@ public class TemplatesCommand
 
     public async Task<bool> ExecuteSyncAsync()
     {
-        try
-        {
-            _logger.LogInformation("Starting templates sync command execution");
-
-            _consoleDisplay.ShowInfo("🔄 手动同步模板到项目...");
-
-            // For now, show a placeholder message
-            // TODO: Implement full template sync logic
-            _consoleDisplay.ShowWarning("⚠️  Templates sync 功能正在开发中");
-            _consoleDisplay.ShowInfo("💡 将同步远程模板到项目目录");
-
-            await Task.CompletedTask;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Templates sync command execution failed");
-            _consoleDisplay.ShowError($"❌ 同步模板失败: {ex.Message}");
-            return false;
-        }
+        return await ExecuteUpdateAsync();
     }
 
-    public async Task<bool> ExecuteCleanAsync()
+    public async Task<bool> ExecuteCleanAsync(bool assumeYes = false)
     {
         try
         {
             _logger.LogInformation("Starting templates clean command execution");
 
-            _consoleDisplay.ShowWarning("💡 Templates 清理特别提示");
-            _consoleDisplay.WriteLine();
-            _consoleDisplay.ShowInfo("Templates 目录每次执行 'deck start' 时都会从远程仓库自动覆盖更新");
-            _consoleDisplay.ShowInfo("");
-            _consoleDisplay.ShowInfo("建议使用以下命令替代:");
-            _consoleDisplay.ShowSuccess("  deck templates update  # 立即从仓库更新模板");
-            _consoleDisplay.ShowSuccess("  直接执行 deck start   # 会自动更新并使用最新模板");
-            _consoleDisplay.ShowInfo("");
-            _consoleDisplay.ShowWarning("清理 Templates 目录意义不大，因为会被自动覆盖。");
+            if (!assumeYes && !await _interactiveSelection.ShowConfirmationAsync(
+                    "确认清理本地模板缓存吗？下次 deck start 会重新下载模板。", false))
+            {
+                _consoleDisplay.ShowInfo("已取消清理");
+                return true;
+            }
 
-            // For now, just show the recommendation
-            // TODO: Implement full template clean logic if user confirms
-            _consoleDisplay.ShowWarning("⚠️  Templates clean 功能正在开发中");
-            _consoleDisplay.ShowInfo("💡 推荐使用 'deck templates update' 更新模板");
+            if (await _remoteTemplatesService.ClearTemplateCacheAsync())
+            {
+                _consoleDisplay.ShowSuccess("✅ 本地模板缓存已清理");
+                _consoleDisplay.ShowInfo("💡 下次 deck start 或 deck templates update 会重新同步模板");
+                return true;
+            }
 
-            await Task.CompletedTask;
-            return true;
+            _consoleDisplay.ShowError("❌ 清理模板缓存失败");
+            return false;
         }
         catch (Exception ex)
         {

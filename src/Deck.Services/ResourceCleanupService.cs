@@ -14,21 +14,24 @@ public class ResourceCleanupService : IResourceCleanupService
     private const string ImagesDirName = "images";
     private const string CustomDirName = "custom";
     private const string TemplatesDirName = "templates";
-    private const string PodmanExecutable = "podman";
     private const string NoneImageName = "<none>";
 
     private readonly ILogger<ResourceCleanupService> _logger;
     private readonly IFileSystemService _fileSystemService;
     private readonly IProcessRunner _processRunner;
+    private readonly IContainerEngineFactory _containerEngineFactory;
+    private string? _engineCommand;
 
     public ResourceCleanupService(
         ILogger<ResourceCleanupService> logger,
         IFileSystemService fileSystemService,
-        IProcessRunner processRunner)
+        IProcessRunner processRunner,
+        IContainerEngineFactory containerEngineFactory)
     {
         _logger = logger;
         _fileSystemService = fileSystemService;
         _processRunner = processRunner;
+        _containerEngineFactory = containerEngineFactory;
     }
 
     /// <inheritdoc />
@@ -43,8 +46,9 @@ public class ResourceCleanupService : IResourceCleanupService
             return containers;
         }
 
+        var engineCommand = await GetEngineCommandAsync(cancellationToken);
         var result = await _processRunner.RunAsync(
-            PodmanExecutable,
+            engineCommand,
             "ps -a --format \"{{.Names}}\"",
             cancellationToken);
 
@@ -77,8 +81,9 @@ public class ResourceCleanupService : IResourceCleanupService
             return images;
         }
 
+        var engineCommand = await GetEngineCommandAsync(cancellationToken);
         var result = await _processRunner.RunAsync(
-            PodmanExecutable,
+            engineCommand,
             "images --format \"{{.Repository}}:{{.Tag}}\"",
             cancellationToken);
 
@@ -216,8 +221,9 @@ public class ResourceCleanupService : IResourceCleanupService
     private async Task<bool> RemoveContainerAsync(string containerName, CancellationToken cancellationToken)
     {
         // 容器可能已停止，停止失败不作为致命错误
+        var engineCommand = await GetEngineCommandAsync(cancellationToken);
         var stopResult = await _processRunner.RunAsync(
-            PodmanExecutable,
+            engineCommand,
             $"stop {containerName}",
             cancellationToken);
 
@@ -227,7 +233,7 @@ public class ResourceCleanupService : IResourceCleanupService
         }
 
         var removeResult = await _processRunner.RunAsync(
-            PodmanExecutable,
+            engineCommand,
             $"rm -f {containerName}",
             cancellationToken);
 
@@ -244,8 +250,9 @@ public class ResourceCleanupService : IResourceCleanupService
     /// </summary>
     private async Task<bool> RemoveImageAsync(string imageName, CancellationToken cancellationToken)
     {
+        var engineCommand = await GetEngineCommandAsync(cancellationToken);
         var removeResult = await _processRunner.RunAsync(
-            PodmanExecutable,
+            engineCommand,
             $"rmi -f {imageName}",
             cancellationToken);
 
@@ -255,6 +262,18 @@ public class ResourceCleanupService : IResourceCleanupService
         }
 
         return removeResult.IsSuccess;
+    }
+
+    private async Task<string> GetEngineCommandAsync(CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrEmpty(_engineCommand))
+        {
+            return _engineCommand;
+        }
+
+        var engine = await _containerEngineFactory.GetPreferredEngineAsync();
+        _engineCommand = engine?.Type == ContainerEngineType.Docker ? "docker" : "podman";
+        return _engineCommand;
     }
 
     private static bool IsProductionContainerName(string containerName)

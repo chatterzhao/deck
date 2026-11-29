@@ -61,5 +61,5 @@ public interface IContainerEngine
     /// <summary>
     /// 获取容器日志
     /// </summary>
-    Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100);
+    Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100, bool follow = false);
 }

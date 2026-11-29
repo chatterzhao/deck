@@ -39,18 +39,22 @@ public class ConfigurationService : IConfigurationService
         var mergedConfig = defaultConfig;
 
         // 第一级: 加载用户级配置（可选，不存在则跳过）
-        try
+        var userConfigPath = GetUserConfigFilePath();
+        if (File.Exists(userConfigPath))
         {
-            var userConfig = await LoadConfigFromFileAsync(GetUserConfigFilePath());
-            if (userConfig != null)
+            try
             {
-                mergedConfig = _configMerger.Merge(mergedConfig, userConfig);
-                _logger.LogDebug("已合并用户级配置: {UserConfigPath}", GetUserConfigFilePath());
+                var userConfig = await LoadConfigFromFileAsync(userConfigPath);
+                if (userConfig != null)
+                {
+                    mergedConfig = _configMerger.Merge(mergedConfig, userConfig);
+                    _logger.LogDebug("已合并用户级配置: {UserConfigPath}", userConfigPath);
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "加载用户级配置失败，跳过用户级配置: {UserConfigPath}", GetUserConfigFilePath());
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "加载用户级配置失败，跳过用户级配置: {UserConfigPath}", userConfigPath);
+            }
         }
 
         // 第二级: 加载项目级配置（不存在则自动创建默认值）

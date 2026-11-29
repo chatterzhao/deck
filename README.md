@@ -121,33 +121,33 @@ your-project/
 
 ### 命令价值对照表
 
-下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。
+下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。`start`、`stop`、`restart`、`logs`、`shell`、`doctor`、`clean`、`images clean`、`ps`、`rm` 均支持 `--engine auto|kiri|podman|docker`，多引擎环境下可显式选择。
 
 | Deck 命令 | 等效引擎命令或组合 | Deck 额外生成 / 负责 | 直接用引擎时 Deck 不知道什么 |
 |---|---|---|---|
 | `deck start` | `<engine> compose up -d --build` | 同步模板、选择配置、生成 Images 快照、更新 `.env`/Compose、处理端口和项目名、复用已有容器 | 当前目录对应哪个 Deck 配置、历史构建和环境类型 |
 | `deck stop` | `<engine> stop <name/id>` | 从镜像名解析真实容器，支持交互选择 | 镜像、配置目录与容器的对应关系 |
 | `deck restart` | `<engine> restart <name/id>` | 同上，并保持项目上下文 | 容器是否由当前 Deck 项目创建 |
-| `deck logs [-f]` | `<engine> logs [-f] <name/id>` | 解析真实容器名，支持项目内选择 | 日志属于哪个 Images 快照 |
+| `deck logs [-f]` | `<engine> logs [-f] <name/id>` | 解析真实容器名，支持项目内选择与实时跟随 | 日志属于哪个 Images 快照 |
 | `deck shell` | `<engine> exec -it <name/id> bash` | 自动选择引擎并解析容器 | 配置与运行容器的映射 |
 | `deck ps` | `<engine> ps -a` | 按当前项目过滤并关联 Images/Custom/Templates | 哪些容器属于当前项目 |
 | `deck rm` | `<engine> rm [-f] <name/id>` | 项目内选择、确认和资源关联检查 | 删除后 `.deck` 配置是否应同步清理 |
-| `deck images list` | `<engine> images` + `<engine> ps -a` + 读取 `.deck/images` | 统一展示配置、镜像、容器及缺失关系 | 镜像/容器对应哪份构建配置 |
-| `deck images info` | `<engine> inspect` + 读取 `.env`/Compose/元数据 | 汇总配置、文件系统和运行状态 | 配置快照与引擎资源的完整关系 |
-| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 三层同步清理、生产容器保护、确认 | 哪些资源可以安全一起删除 |
-| `deck clean` | 上述清理命令的组合 | 在 Images/Custom/Templates 间统一选择 | 用户真正想清理哪一层 |
+| `deck images list` | 读取 `.deck/images` | 统一展示配置与目录完整性 | 配置是否完整、目录大小与创建时间 |
+| `deck images info` | 读取 `.deck/images` 与文件系统 | 汇总配置、文件系统和目录状态；容器运行状态使用 `deck ps` | 配置快照与目录的完整关系 |
+| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 清理选中镜像、同名容器与配置目录，带生产容器保护和确认 | 哪些资源可以安全一起删除 |
+| `deck clean` | 上述清理命令的组合 | 在 Images/Custom/Templates 间统一选择；Templates 仅提供更新建议 | 用户真正想清理哪一层 |
 | `deck custom list` | 列出 `.deck/custom` | 提供 Deck 配置视图 | 目录是否有完整 Dockerfile/Compose/.env |
 | `deck custom create` | 复制模板 + 修改 `PROJECT_NAME` | 模板筛选、名称校验、防覆盖 | 新配置来自哪个模板 |
-| `deck custom edit` | 打开配置文件 | 显示配置路径和关键文件完整性 | 当前配置是否可构建 |
+| `deck custom edit` | 无直接等价命令 | 显示配置文件路径；`--open` 使用系统默认程序打开首个现有配置文件 | 配置目录与关键文件是否完整 |
 | `deck custom clean` | 删除 `.deck/custom/<name>` | 二次确认和路径安全校验 | 目录是否位于 Deck 管理边界内 |
 | `deck templates list` | 列出 `.deck/templates` | 提供可用模板视图 | 模板来源和可用性 |
 | `deck templates update` | `git clone/pull` 模板仓库 | 按 `.deck/config.json` 同步并覆盖模板 | 远程模板仓库、分支和缓存策略 |
 | `deck templates config` | 读取 `.deck/config.json` | 展示 Deck 模板配置 | 配置来源和合并规则 |
-| `deck templates sync` | 等同 update（当前为预留入口） | 保留同步命令入口 | 当前版本尚未实现独立同步逻辑 |
-| `deck templates clean` | 无直接等价命令 | 提示用 update 覆盖，而非无意义删除 | 模板会自动同步覆盖 |
+| `deck templates sync` | 等同 update | 强制从配置的远程仓库同步模板 | 远程模板仓库、分支和缓存策略 |
+| `deck templates clean` | 删除本地模板缓存 | 清理 `.deck/templates`，`--yes` 跳过确认；下次 start/update 自动恢复 | 模板会自动同步覆盖 |
 | `deck doctor` | `<engine> info` + 磁盘/网络/工具检查 | 检查 `.deck`、引擎、Compose、空间和模板仓库 | 当前项目是否具备完整运行条件 |
 | `deck install <kiri\|podman\|docker\|auto>` | Homebrew / WinGet / APT 等安装命令 | 检测系统、选择引擎、安装并初始化 context/machine | 应该安装哪个引擎以及如何接入 Deck |
-| `deck registry test/status/configure` | 编辑 `daemon.json` 等配置 | 实测国内源、更新项目首选源（Kiri 不支持全局镜像配置） | 哪个镜像源当前可用、模板应使用哪个前缀 |
+| `deck registry test/status/configure` | HTTP 探测 + 项目配置写入 | 实测国内源、更新项目首选源（Kiri 不支持全局镜像配置） | 哪个镜像源当前可用、模板应使用哪个前缀 |
 | `deck --help` / `deck <command> --help` | `<engine> --help` | 查看 Deck 的参数和交互契约 | Deck 特有的配置与生命周期选项 |
 
 ## 📚 使用指南
@@ -177,82 +177,39 @@ Templates list:
 
 **三层统一管理示例（.NET版本重要优化）：**
 
-**`deck images list` - 三层统一展示：**
+**`deck images list` / `deck images info <名称>` - 配置目录信息：**
 ```bash
 $ deck images list
-当前项目镜像资源：
+当前项目 Images 配置：
+1. nodejs-app-20250121-1430
+2. python-api-20250120-0920
 
-Deck Images配置 (.deck/images/)：
-1. nodejs-app-20250121-1430 (构建时间: 2025-01-21 14:30)
-2. python-api-20250120-0920 (构建时间: 2025-01-20 09:20)
-
-Podman 镜像：
-3. localhost/nodejs-app-20250121-1430:latest (大小: 1.2GB)
-4. localhost/python-api-20250120-0920:latest (大小: 856MB)
-
-相关容器：
-5. nodejs-app-20250121-1430-dev (运行中) 基于镜像#3-开发[ID: a1b2c3d4]
-6. nodejs-app-20250121-1430-test (已停止) 基于镜像#3-测试[ID: e5f6g7h8]
-7. nodejs-app-20250121-1430-prod (运行中) 基于镜像#3-生产 [ID: x9y8z7w6]
-
-💡 部分等效Podman命令：
-   cd .deck/images ls     # 查看images 目录下的目录名
-   podman images          # 查看所有镜像
-   podman ps -a           # 查看所有容器
+$ deck images info nodejs-app-20250121-1430
+配置目录: .deck/images/nodejs-app-20250121-1430
+Dockerfile: 存在
+compose.yaml: 存在
+.env: 存在
 ```
+> `images list/info` 读取 `.deck/images` 与文件系统，不查询容器引擎；容器运行状态请使用 `deck ps`。
 
-**`deck images clean` - 三层统一清理：**
+**`deck images clean` - 清理选中资源：**
 ```bash
-$ deck images clean
-请选择要清理的目标：
+$ deck images clean --keep 5 --engine podman
+请选择清理策略：
+1. 清理旧镜像（每个前缀保留最新 5 个）
+2. 选择单个 Images 配置目录
 
-Deck Images配置：
-1. nodejs-app-20250121-1430 配置目录
-2. python-api-20250120-0920 配置目录
-
-Podman 镜像：
-3. localhost/nodejs-app-20250121-1430:latest (1.2GB)
-4. localhost/python-api-20250120-0920:latest (856MB)
-
-相关容器：
-5. nodejs-app-dev (运行中) [ID: a1b2c3d4]
-6. nodejs-app-test (已停止) [ID: e5f6g7h8]
-7. python-api-prod (运行中) [ID: x9y8z7w6]
-
-请输入序号: 3
-
-⚠️ 警告：删除Podman镜像将同步删除以下内容：
-- 如果这个镜像对应有生产容器，含未运行（xx-prod），则这个命令终止，引导提醒有生产容器，超级危险操作，谨慎操作，确定后告诉用什么方式先删除生产容器
-- 镜像：localhost/nodejs-app-20250121-1430:latest
-- 相关容器：nodejs-app-20250121-1430-dev (运行中), nodejs-app-20250121-1430-test (已停止)，
-- Deck配置：.deck/images/nodejs-app-20250121-1430/
-
-请选择清理方式：
-1. 强制删除镜像+所有相关容器+Deck配置目录（无生产容器含未运行）
-2. 删除镜像+容器+配置+构建缓存（⚠️ 不推荐，重建需重新下载，无生产容器含未运行）
-
-请输入选项: 1
-确认删除？这将无法撤销 (y/n): y
-
-正在清理镜像相关资源...
-✅ 已停止并删除容器：nodejs-app-20250121-1430-dev (a1b2c3d4)
-✅ 已删除容器：nodejs-app-20250121-1430-test (e5f6g7h8)
-✅ 已删除镜像：localhost/nodejs-app-20250121-1430:latest
-✅ 已删除配置目录：.deck/images/nodejs-app-20250121-1430/
-
-💡 等效Podman命令序列：
-   podman rm -f a1b2c3d4 e5f6g7h8
-   podman rmi localhost/nodejs-app-20250121-1430:latest
+# 选择目录清理时，会检查同名容器、镜像和生产容器保护，
+# 确认后删除容器、镜像与 .deck/images/<名称> 目录。
 ```
 
-**`deck templates clean` - 智能提示替代方案：**
+**`deck templates clean` - 清理本地模板缓存：**
 ```bash
-$ deck templates clean
-
-💡 提示：命令已终止。templates 目录每次执行 deck start 时都会从远程仓库自动覆盖更新，清理无意义，建议使用以下命令替代：
-- deck templates update  # 立即从仓库更新模板
-- deck start   # 会自动更新并使用最新模板
+$ deck templates clean --yes
+✅ 本地模板缓存已清理
+💡 下次 deck start 或 deck templates update 会重新同步模板
 ```
+> 不带 `--yes` 时会先要求确认；该命令只清理 `.deck/templates`，不影响 `.deck/custom` 与 `.deck/images`。
 
 ### 交互式选择体验（.NET版本优化）
 

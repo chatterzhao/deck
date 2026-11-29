@@ -424,7 +424,7 @@ public class PodmanEngine : IContainerEngine
         }
     }
 
-    public async Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100)
+    public async Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100, bool follow = false)
     {
         try
         {
@@ -435,7 +435,7 @@ public class PodmanEngine : IContainerEngine
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = "podman",
-                    Arguments = $"logs --tail {tailLines} {containerName}",
+                    Arguments = $"logs {(follow ? "-f " : "")}--tail {tailLines} {containerName}",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
@@ -444,6 +444,34 @@ public class PodmanEngine : IContainerEngine
             };
 
             process.Start();
+            if (follow)
+            {
+                process.OutputDataReceived += (_, eventArgs) =>
+                {
+                    if (eventArgs.Data != null)
+                    {
+                        Console.Out.WriteLine(eventArgs.Data);
+                    }
+                };
+                process.ErrorDataReceived += (_, eventArgs) =>
+                {
+                    if (eventArgs.Data != null)
+                    {
+                        Console.Error.WriteLine(eventArgs.Data);
+                    }
+                };
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                await process.WaitForExitAsync();
+
+                return new ContainerLogsResult
+                {
+                    Success = process.ExitCode == 0,
+                    Logs = string.Empty,
+                    Error = process.ExitCode != 0 ? $"podman logs exited with code {process.ExitCode}" : null
+                };
+            }
+
             var output = await process.StandardOutput.ReadToEndAsync();
             var error = await process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();

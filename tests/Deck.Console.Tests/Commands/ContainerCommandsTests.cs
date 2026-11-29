@@ -295,7 +295,7 @@ public class ContainerCommandsTests
             .ReturnsAsync(new Deck.Core.Models.ContainerInfo { Name = imageName });
 
         _mockContainerService
-            .Setup(x => x.GetContainerLogsAsync(imageName, 100))
+            .Setup(x => x.GetContainerLogsAsync(imageName, 100, false))
             .ReturnsAsync(new ContainerLogsResult
             {
                 Success = true,
@@ -309,7 +309,7 @@ public class ContainerCommandsTests
         _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Logs"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
-        _mockContainerService.Verify(x => x.GetContainerLogsAsync(imageName, 100), Times.Once);
+        _mockContainerService.Verify(x => x.GetContainerLogsAsync(imageName, 100, false), Times.Once);
     }
 
     [Fact]
@@ -346,7 +346,7 @@ public class ContainerCommandsTests
             .ReturnsAsync(new Deck.Core.Models.ContainerInfo { Name = $"{imageName}-dev" });
 
         _mockContainerService
-            .Setup(x => x.GetContainerLogsAsync($"{imageName}-dev", 100))
+            .Setup(x => x.GetContainerLogsAsync($"{imageName}-dev", 100, false))
             .ReturnsAsync(new ContainerLogsResult
             {
                 Success = true,
@@ -361,7 +361,7 @@ public class ContainerCommandsTests
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Logs"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync($"{imageName}-dev"), Times.Once);
-        _mockContainerService.Verify(x => x.GetContainerLogsAsync($"{imageName}-dev", 100), Times.Once);
+        _mockContainerService.Verify(x => x.GetContainerLogsAsync($"{imageName}-dev", 100, false), Times.Once);
     }
 
     [Fact]
@@ -392,7 +392,7 @@ public class ContainerCommandsTests
             .ReturnsAsync(new Deck.Core.Models.ContainerInfo { Name = imageName });
 
         _mockContainerService
-            .Setup(x => x.GetContainerLogsAsync(imageName, 0))
+            .Setup(x => x.GetContainerLogsAsync(imageName, 0, true))
             .ReturnsAsync(new ContainerLogsResult
             {
                 Success = true,
@@ -406,7 +406,7 @@ public class ContainerCommandsTests
         _mockDirectoryManagement.Verify(x => x.GetImageByNameAsync(imageName), Times.Once);
         _mockLoggingService.Verify(x => x.GetLogger("Deck.Console.Logs"), Times.Once);
         _mockContainerService.Verify(x => x.GetContainerInfoAsync(imageName), Times.Once);
-        _mockContainerService.Verify(x => x.GetContainerLogsAsync(imageName, 0), Times.Once);
+        _mockContainerService.Verify(x => x.GetContainerLogsAsync(imageName, 0, true), Times.Once);
     }
 
     #endregion

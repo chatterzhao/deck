@@ -70,7 +70,7 @@ public class StopCommand : ContainerCommandBase
                 ConsoleDisplay.ShowSuccess($"✅ 环境 '{selectedImageName}' 已成功停止");
                 
                 // 显示教育性的 Podman 命令提示
-                ShowPodmanHint(selectedImageName, "stop");
+                ShowEngineHint(selectedImageName, "stop");
                 
                 logger.LogInformation("Stop command completed successfully for image: {ImageName}", selectedImageName);
                 return true;

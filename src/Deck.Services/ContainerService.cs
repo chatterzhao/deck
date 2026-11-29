@@ -449,7 +449,7 @@ public class ContainerService : IContainerService
         }
     }
 
-    public async Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100)
+    public async Task<ContainerLogsResult> GetContainerLogsAsync(string containerName, int tailLines = 100, bool follow = false)
     {
         try
         {
@@ -465,7 +465,7 @@ public class ContainerService : IContainerService
                 };
             }
 
-            return await engine.GetContainerLogsAsync(containerName, tailLines);
+            return await engine.GetContainerLogsAsync(containerName, tailLines, follow);
         }
         catch (Exception ex)
         {

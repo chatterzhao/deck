@@ -18,17 +18,20 @@ public class ResourceCleanupServiceTests
 
     private readonly Mock<IFileSystemService> _fileSystemMock;
     private readonly Mock<IProcessRunner> _processRunnerMock;
+    private readonly Mock<IContainerEngineFactory> _engineFactoryMock = new();
     private readonly ResourceCleanupService _service;
 
     public ResourceCleanupServiceTests()
     {
         _fileSystemMock = new Mock<IFileSystemService>();
         _processRunnerMock = new Mock<IProcessRunner>();
+        _engineFactoryMock.Setup(x => x.GetPreferredEngineAsync()).ReturnsAsync((IContainerEngine?)null);
 
         _service = new ResourceCleanupService(
             NullLogger<ResourceCleanupService>.Instance,
             _fileSystemMock.Object,
-            _processRunnerMock.Object);
+            _processRunnerMock.Object,
+            _engineFactoryMock.Object);
     }
 
     #region FindRelatedContainersAsync
