@@ -1,0 +1,117 @@
+# Deck Desktop 架构
+
+## 1. 目标与边界
+
+Deck Desktop 是 Deck CLI 的图形化控制台，不重新实现容器编排逻辑。它负责：
+
+- 选择项目根目录并维护当前项目上下文。
+- 展示引擎、模板、Custom 与 Images 配置状态。
+- 调用 Deck CLI 完成启动、停止、重启、日志、Shell、清理、镜像源和诊断。
+- 提供内嵌终端窗口，可运行本地 Shell，也可执行 `deck shell` 进入容器。
+- 流式展示命令输出与退出码，对破坏性操作进行二次确认。
+
+CLI 仍是业务与平台兼容性的唯一事实来源。桌面端不得直接拼 `podman`/`docker` 命令，也不得修改 `.deck` 配置结构。
+
+## 2. Kiri 参考结论
+
+参考仓库：`D:/code/my-deck/kiri`（libracoder/kiri，Apache-2.0）。
+
+Kiri 的桌面 UI 采用：
+
+- Windows WebView2、macOS WKWebView、Linux WebKitGTK 原生壳。
+- 内嵌单页 HTML/CSS/JavaScript，不依赖浏览器服务器。
+- xterm.js 6 + fit/search/web-links addon。
+- WebView 消息处理器连接前端与 Rust 引擎。
+- 终端输出通过事件推送到页面，输入通过消息回传。
+
+Deck 借鉴其“本地 WebView + xterm + 结构化消息”的信息架构，但不复制 Kiri 代码。Deck 使用 Tauri 2 统一三端 WebView 绑定，减少自行维护 WKWebView/WebKitGTK/WebView2 的成本。
+
+## 3. 技术栈
+
+| 层 | 选型 | 理由 |
+|---|---|---|
+| 桌面壳 | Tauri 2 + Rust | 小体积、跨平台、原生 WebView、Rust 终端生态 |
+| 前端 | React + TypeScript + Vite | 组件化状态视图与终端面板 |
+| 终端 | xterm.js + `@xterm/addon-fit` | 与 Kiri 一致的成熟终端体验 |
+| PTY | Rust `portable-pty` | Windows ConPTY、Unix PTY 统一抽象 |
+| 命令执行 | Rust `std::process` / `tokio::process` | 结构化 argv、流式输出、进程树取消 |
+| 测试 | Vitest + Rust `cargo test` + CLI 真实运行回归 | 前端、PTY 与业务边界分别验证 |
+
+## 4. 进程模型
+
+```text
+Tauri WebView (React)
+  | invoke / listen
+  v
+Tauri Rust Core
+  |-- Deck Runner ---- deck.exe / deck (CLI sidecar)
+  |-- PTY Manager ---- portable-pty ---- PowerShell / bash / deck shell
+  |-- Project Store - .deck 只读快照
+  `-- Settings Store ~/.deck/desktop/settings.json
+```
+
+### 4.1 CLI 发现顺序
+
+1. 桌面应用同目录的 `deck.exe` / `deck`。
+2. 环境变量 `DECK_CLI_PATH`。
+3. `PATH` 中的 `deck`。
+
+设置页可覆盖路径。启动时执行 `deck -V` 验证版本；不存在时显示安装/路径配置指引，不静默失败。
+
+### 4.2 Deck Runner
+
+- 接收结构化参数数组，不使用 `cmd /c` 或 `sh -c` 拼接用户输入。
+- 为每次操作生成 `operationId`，流式发送 `deck://stdout`、`deck://stderr`、`deck://exit`。
+- 支持取消：Windows 使用任务树终止，Unix 使用进程组信号。
+- 命令工作目录固定为用户选择的项目根目录。
+- 环境变量仅在子进程中设置，例如 `--engine kiri` 对应 `DOCKER_CONTEXT=kiri`。
+
+### 4.3 PTY Manager
+
+每个终端有独立会话 ID：
+
+- `terminal_open { cwd, shell?, cols, rows } -> id`
+- `terminal_write { id, dataBase64 }`
+- `terminal_resize { id, cols, rows }`
+- `terminal_close { id }`
+- 事件 `terminal://data/{id}` 使用 Base64 传递原始字节，避免 UTF-8 有损转换。
+
+终端关闭时释放 PTY、读取线程与子进程。应用退出时关闭全部会话。
+
+## 5. 状态模型
+
+桌面端通过只读扫描生成视图：
+
+- `.deck/config.json`：模板仓库、分支、镜像源。
+- `.deck/templates/<name>`：官方模板。
+- `.deck/custom/<name>`：用户配置。
+- `.deck/images/<name>/.deck-metadata`：镜像、容器名、构建状态。
+- `.deck/images/<name>/{Dockerfile,compose.yaml,.env}`：配置完整性。
+
+运行状态以 `deck ps --all` 和元数据容器名为准；桌面端不自行推断容器命名规则。后续可为 CLI 增加结构化 JSON 输出，桌面端将优先消费该接口。
+
+## 6. UI 信息架构
+
+- **Overview**：项目路径、Deck/引擎状态、快速诊断、资源数量。
+- **Environments**：Images/Custom/Templates 列表，Start/Stop/Restart/Logs/Shell/Clean 操作。
+- **Terminal**：可拖拽高度的底部终端抽屉，支持多标签、清屏、关闭与容器 Shell。
+- **Settings**：CLI 路径、默认引擎、主题、终端字体与回滚大小。
+
+所有长操作进入 Operations 面板，显示流式输出与退出码；失败时保留完整输出。
+
+## 7. 安全约束
+
+- Tauri capability 仅暴露必要的 invoke/event/file dialog，不启用远程 URL 加载。
+- CSP 禁止外部脚本、样式与连接；xterm 与前端资源本地打包。
+- 用户输入通过 argv 传递，不进入 Shell 命令字符串。
+- 破坏性操作必须在 UI 确认，并保留 CLI 自身确认。
+- Settings 与项目元数据不记录令牌、代理密码或容器环境变量值。
+- `deck shell` 与本地终端具有用户权限，界面需明确标识当前目录和目标容器。
+
+## 8. 构建与发布
+
+- 开发：`npm run tauri dev`。
+- 检查：`npm run build`、`cargo test`、`npm run tauri build`。
+- Windows 需要 WebView2 Runtime 与 Microsoft C++ Build Tools。
+- macOS/Linux 使用系统 WebView；Linux 需 WebKitGTK 4.1。
+- CLI 与桌面应用同目录发布；安装脚本负责注册 PATH 或开始菜单项。

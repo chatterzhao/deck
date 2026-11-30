@@ -326,6 +326,31 @@ podman system prune -f
   - macOS 10.15+ (Intel/Apple Silicon)
   - Linux (x64/ARM64)
 
+## 🖥️ Deck Desktop
+
+Deck Desktop 是 CLI 的图形化控制台，提供项目概览、Templates/Custom/Images 管理、命令输出面板和内嵌终端。业务逻辑仍由 `deck` CLI 执行，桌面端通过结构化参数调用，不直接操作 Podman/Docker。
+
+- 架构与边界：[docs/desktop/architecture.md](docs/desktop/architecture.md)
+- 实施计划与验收：[docs/desktop/implementation-plan.md](docs/desktop/implementation-plan.md)
+
+开发：
+
+```bash
+cd desktop
+npm install
+npm run tauri dev
+```
+
+检查：
+
+```bash
+npm test
+npm run build
+cd src-tauri && cargo test
+```
+
+Windows 需要 WebView2 Runtime 与 Microsoft C++ Build Tools；macOS/Linux 使用系统 WebView。
+
 ## 🤝 贡献
 
 我们欢迎社区贡献！

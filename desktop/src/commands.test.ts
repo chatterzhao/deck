@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { buildLifecycleArgs, buildStartArgs } from "./commands";
+
+describe("desktop Deck command construction", () => {
+  it("builds an image start command", () => {
+    expect(buildStartArgs("image", "demo-dev", "podman")).toEqual([
+      "start", "--target", "image:demo-dev", "--engine", "podman",
+      "--environment", "dev", "--yes", "--no-interactive",
+    ]);
+  });
+
+  it("builds a custom start command", () => {
+    expect(buildStartArgs("custom", "my-node", "docker")[2]).toBe("config:my-node");
+  });
+
+  it("adds editable workflow for templates", () => {
+    expect(buildStartArgs("template", "dotnet", "kiri")).toContain("editable");
+  });
+
+  it("builds lifecycle commands without shell concatenation", () => {
+    expect(buildLifecycleArgs("logs", "demo dev", "docker")).toEqual([
+      "logs", "demo dev", "--engine", "docker",
+    ]);
+  });
+});
