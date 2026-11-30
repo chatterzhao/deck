@@ -497,10 +497,8 @@ public class StartCommandServiceSimple : IStartCommandService
                 return StartCommandResult.Failure("用户取消了环境选择");
             }
 
-            // 生成镜像名称（配置名称 + 时间戳 + 环境后缀）
-            var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
-            var envSuffix = EnvironmentHelper.GetEnvironmentOption(environment.Value).ContainerSuffix;
-            var imageName = $"{configName}-{timestamp}-{envSuffix}";
+            // 生成镜像名称（配置名称 + 秒级时间戳 + 唯一序号 + 环境后缀）
+            var imageName = GenerateUniqueImageName(configName, environment.Value);
             
             // 更新 PROJECT_NAME 避免容器名冲突
             _consoleUIService.ShowInfo("🏷️ 更新项目名称...");
@@ -674,20 +672,12 @@ public class StartCommandServiceSimple : IStartCommandService
 
         // 步骤 2: 复制配置到 images 目录
         _consoleUIService.ShowStep(2, 3, "复制配置到 images 目录");
-        var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
-        var envSuffix = EnvironmentHelper.GetEnvironmentOption(environment.Value).ContainerSuffix;
-        var imageName = $"{customName}-{timestamp}-{envSuffix}";
+        var imageName = GenerateUniqueImageName(customName, environment.Value);
 
         var sourcePath = Path.Combine(CustomDir, customName);
         var targetPath = Path.Combine(ImagesDir, imageName);
         
-        // 确保目标目录存在
-        if (!Directory.Exists(targetPath))
-        {
-            Directory.CreateDirectory(targetPath);
-        }
-        
-        // 复制整个目录
+        // 复制整个目录；CopyDirectoryAsync 会拒绝覆盖已存在的目标。
         await CopyDirectoryAsync(sourcePath, targetPath);
         _consoleUIService.ShowSuccess("✅ 配置复制完成");
 
@@ -783,13 +773,7 @@ public class StartCommandServiceSimple : IStartCommandService
             var sourcePath = Path.Combine(CustomDir, configName);
             var targetPath = Path.Combine(ImagesDir, imageName);
             
-            // 确保目标目录存在
-            if (!Directory.Exists(targetPath))
-            {
-                Directory.CreateDirectory(targetPath);
-            }
-            
-            // 复制整个目录
+            // 复制整个目录；CopyDirectoryAsync 会拒绝覆盖已存在的目标。
             await CopyDirectoryAsync(sourcePath, targetPath);
             _consoleUIService.ShowSuccess("✅ 配置复制完成");
 
@@ -878,14 +862,19 @@ public class StartCommandServiceSimple : IStartCommandService
         {
             throw new DirectoryNotFoundException($"源目录不存在: {sourceDir}");
         }
-        
+
+        if (target.Exists)
+        {
+            throw new InvalidOperationException($"目标目录已存在，拒绝覆盖: {targetDir}");
+        }
+
         Directory.CreateDirectory(target.FullName);
         
         // 复制文件
         foreach (var file in source.GetFiles())
         {
             var targetFilePath = Path.Combine(target.FullName, file.Name);
-            file.CopyTo(targetFilePath, true);
+            file.CopyTo(targetFilePath, false);
         }
         
         // 递归复制子目录
@@ -1344,6 +1333,21 @@ public class StartCommandServiceSimple : IStartCommandService
         {
             return "手动创建";
         }
+    }
+
+    private string GenerateUniqueImageName(string baseName, EnvironmentType environment)
+    {
+        var envSuffix = EnvironmentHelper.GetEnvironmentOption(environment).ContainerSuffix;
+        var prefix = $"{baseName}-{DateTime.Now:yyyyMMdd-HHmmss}-{envSuffix}";
+        var candidate = prefix;
+        var sequence = 2;
+
+        while (Directory.Exists(Path.Combine(ImagesDir, candidate)))
+        {
+            candidate = $"{prefix}-{sequence++}";
+        }
+
+        return candidate;
     }
 
     private string GenerateUniqueConfigName(string baseName)

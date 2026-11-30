@@ -1,3 +1,4 @@
+using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Services;
 using Microsoft.Extensions.Logging;
@@ -119,7 +120,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Avalonia 项目标识文件 (.csproj 文件)
@@ -154,7 +155,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Flutter 项目标识文件 (pubspec.yaml 包含 flutter)
@@ -184,7 +185,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Avalonia 项目标识文件 (.csproj 包含 Avalonia 引用)
@@ -219,7 +220,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建普通 .NET 项目标识文件
@@ -396,7 +397,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Electron 项目标识文件
@@ -429,7 +430,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建多个项目类型的标识文件 (测试优先级)
@@ -463,7 +464,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Avalonia + Flutter + .NET 的混合项目 (测试优先级)
@@ -502,7 +503,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 不创建任何已知的项目标识文件
@@ -519,6 +520,91 @@ public class SystemDetectionServiceTests
         finally
         {
             Directory.Delete(tempDir, true);
+        }
+    }
+}
+
+[CollectionDefinition("SystemDetectionEnginePolicyTests", DisableParallelization = true)]
+public class SystemDetectionEnginePolicyTestsCollection
+{
+}
+
+[Collection("SystemDetectionEnginePolicyTests")]
+public class SystemDetectionEnginePolicyTests : IDisposable
+{
+    private readonly string? _originalDockerContext = Environment.GetEnvironmentVariable("DOCKER_CONTEXT");
+
+    [Fact]
+    public async Task DetectContainerEngineAsync_WithExplicitDocker_ShouldNotFallBackToPodman()
+    {
+        var service = new TestSystemDetectionService(new UserInteractionPolicy { PreferredEngine = "docker" })
+        {
+            DockerResult = new ContainerEngineInfo { Type = ContainerEngineType.Docker, IsAvailable = false },
+            PodmanResult = new ContainerEngineInfo { Type = ContainerEngineType.Podman, IsAvailable = true }
+        };
+        Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "inherited-context");
+
+        var result = await service.DetectContainerEngineAsync();
+
+        result.Type.Should().Be(ContainerEngineType.Docker);
+        result.IsAvailable.Should().BeFalse();
+        service.CheckedCommands.Should().Equal("docker");
+        Environment.GetEnvironmentVariable("DOCKER_CONTEXT").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DetectContainerEngineAsync_WithExplicitKiri_ShouldUseKiriContextAndNotFallBack()
+    {
+        var service = new TestSystemDetectionService(new UserInteractionPolicy { PreferredEngine = "kiri" })
+        {
+            DockerResult = new ContainerEngineInfo { Type = ContainerEngineType.Docker, IsAvailable = false },
+            PodmanResult = new ContainerEngineInfo { Type = ContainerEngineType.Podman, IsAvailable = true }
+        };
+
+        var result = await service.DetectContainerEngineAsync();
+
+        result.Type.Should().Be(ContainerEngineType.Docker);
+        result.IsAvailable.Should().BeFalse();
+        service.CheckedCommands.Should().Equal("docker");
+        Environment.GetEnvironmentVariable("DOCKER_CONTEXT").Should().Be("kiri");
+    }
+
+    [Fact]
+    public async Task DetectContainerEngineAsync_WithExplicitPodman_ShouldNotFallBackToDocker()
+    {
+        var service = new TestSystemDetectionService(new UserInteractionPolicy { PreferredEngine = "podman" })
+        {
+            DockerResult = new ContainerEngineInfo { Type = ContainerEngineType.Docker, IsAvailable = true },
+            PodmanResult = new ContainerEngineInfo { Type = ContainerEngineType.Podman, IsAvailable = false }
+        };
+
+        var result = await service.DetectContainerEngineAsync();
+
+        result.Type.Should().Be(ContainerEngineType.Podman);
+        result.IsAvailable.Should().BeFalse();
+        service.CheckedCommands.Should().Equal("podman");
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("DOCKER_CONTEXT", _originalDockerContext);
+    }
+
+    private sealed class TestSystemDetectionService : SystemDetectionService
+    {
+        public TestSystemDetectionService(IUserInteractionPolicy policy)
+            : base(Mock.Of<ILogger<SystemDetectionService>>(), policy)
+        {
+        }
+
+        public List<string> CheckedCommands { get; } = new();
+        public ContainerEngineInfo DockerResult { get; set; } = new() { Type = ContainerEngineType.Docker };
+        public ContainerEngineInfo PodmanResult { get; set; } = new() { Type = ContainerEngineType.Podman };
+
+        protected override Task<ContainerEngineInfo> CheckContainerEngineAsync(ContainerEngineType type, string command)
+        {
+            CheckedCommands.Add(command);
+            return Task.FromResult(command == "docker" ? DockerResult : PodmanResult);
         }
     }
 }

@@ -42,34 +42,60 @@ public class ResourceCleanupService : IResourceCleanupService
         string resourceName,
         CancellationToken cancellationToken = default)
     {
+        var (containers, error) = await QueryRelatedContainersAsync(resourceName, cancellationToken);
+        if (error != null)
+        {
+            _logger.LogWarning("无法获取容器列表: {Error}", error);
+        }
+
+        return containers;
+    }
+
+    private async Task<(List<string> Containers, string? Error)> QueryRelatedContainersAsync(
+        string resourceName,
+        CancellationToken cancellationToken)
+    {
         var containers = new List<string>();
 
         if (string.IsNullOrWhiteSpace(resourceName))
         {
-            return containers;
+            return (containers, null);
         }
 
-        var engineCommand = await GetEngineCommandAsync(cancellationToken);
-        var result = await _processRunner.RunAsync(
-            engineCommand,
-            "ps -a --format \"{{.Names}}\"",
-            cancellationToken);
-
-        if (!result.IsSuccess)
+        try
         {
-            _logger.LogDebug("无法获取容器列表（容器引擎可能不可用）: {Error}", result.StandardError);
-            return containers;
-        }
+            var engineCommand = await GetEngineCommandAsync(cancellationToken);
+            var result = await _processRunner.RunAsync(
+                engineCommand,
+                "ps -a --format \"{{.Names}}\"",
+                cancellationToken);
 
-        foreach (var line in SplitLines(result.StandardOutput))
-        {
-            if (IsRelatedName(line, resourceName))
+            if (!result.IsSuccess)
             {
-                containers.Add(line);
+                var error = string.IsNullOrWhiteSpace(result.StandardError)
+                    ? $"引擎命令失败（退出码 {result.ExitCode}）"
+                    : result.StandardError.Trim();
+                return (containers, error);
             }
-        }
 
-        return containers;
+            foreach (var line in SplitLines(result.StandardOutput))
+            {
+                if (IsRelatedName(line, resourceName))
+                {
+                    containers.Add(line);
+                }
+            }
+
+            return (containers, null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (containers, ex.Message);
+        }
     }
 
     /// <inheritdoc />
@@ -77,34 +103,60 @@ public class ResourceCleanupService : IResourceCleanupService
         string resourceName,
         CancellationToken cancellationToken = default)
     {
+        var (images, error) = await QueryRelatedImagesAsync(resourceName, cancellationToken);
+        if (error != null)
+        {
+            _logger.LogWarning("无法获取镜像列表: {Error}", error);
+        }
+
+        return images;
+    }
+
+    private async Task<(List<string> Images, string? Error)> QueryRelatedImagesAsync(
+        string resourceName,
+        CancellationToken cancellationToken)
+    {
         var images = new List<string>();
 
         if (string.IsNullOrWhiteSpace(resourceName))
         {
-            return images;
+            return (images, null);
         }
 
-        var engineCommand = await GetEngineCommandAsync(cancellationToken);
-        var result = await _processRunner.RunAsync(
-            engineCommand,
-            "images --format \"{{.Repository}}:{{.Tag}}\"",
-            cancellationToken);
-
-        if (!result.IsSuccess)
+        try
         {
-            _logger.LogDebug("无法获取镜像列表（容器引擎可能不可用）: {Error}", result.StandardError);
-            return images;
-        }
+            var engineCommand = await GetEngineCommandAsync(cancellationToken);
+            var result = await _processRunner.RunAsync(
+                engineCommand,
+                "images --format \"{{.Repository}}:{{.Tag}}\"",
+                cancellationToken);
 
-        foreach (var line in SplitLines(result.StandardOutput))
-        {
-            if (IsRelatedImageReference(line, resourceName))
+            if (!result.IsSuccess)
             {
-                images.Add(line);
+                var error = string.IsNullOrWhiteSpace(result.StandardError)
+                    ? $"引擎命令失败（退出码 {result.ExitCode}）"
+                    : result.StandardError.Trim();
+                return (images, error);
             }
-        }
 
-        return images;
+            foreach (var line in SplitLines(result.StandardOutput))
+            {
+                if (IsRelatedImageReference(line, resourceName))
+                {
+                    images.Add(line);
+                }
+            }
+
+            return (images, null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (images, ex.Message);
+        }
     }
 
     /// <inheritdoc />
@@ -130,27 +182,64 @@ public class ResourceCleanupService : IResourceCleanupService
             request.ResourceName,
             request.DryRun);
 
-        var shouldInspectContainers = request.RemoveContainers || request.RemoveImages;
-        var containers = shouldInspectContainers
-            ? await FindRelatedContainersAsync(request.ResourceName, cancellationToken)
-            : new List<string>();
+        var shouldInspectContainers = !request.ConfigOnly && (request.RemoveContainers || request.RemoveImages);
+        var containers = new List<string>();
+        var images = new List<string>();
 
-        var images = request.RemoveImages
-            ? await FindRelatedImagesAsync(request.ResourceName, cancellationToken)
-            : new List<string>();
-
-        if (request.ResourceType == UnifiedResourceType.Images)
+        if (shouldInspectContainers)
         {
-            var (containerName, imageReference) = await GetConfiguredReferencesAsync(request.ResourceName, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(containerName) &&
-                !containers.Contains(containerName, StringComparer.OrdinalIgnoreCase))
+            var (relatedContainers, containerError) = await QueryRelatedContainersAsync(request.ResourceName, cancellationToken);
+            containers.AddRange(relatedContainers);
+            if (containerError != null)
             {
-                containers.Add(containerName);
+                result.Errors.Add($"查询关联容器失败: {containerError}");
             }
-            if (!string.IsNullOrWhiteSpace(imageReference) &&
-                !images.Contains(imageReference, StringComparer.OrdinalIgnoreCase))
+        }
+
+        if (!request.ConfigOnly && request.RemoveImages)
+        {
+            var (relatedImages, imageError) = await QueryRelatedImagesAsync(request.ResourceName, cancellationToken);
+            images.AddRange(relatedImages);
+            if (imageError != null)
             {
-                images.Add(imageReference);
+                result.Errors.Add($"查询关联镜像失败: {imageError}");
+            }
+        }
+
+        if (result.Errors.Count > 0)
+        {
+            result.Details.Add("无法确认关联容器或镜像，已保留配置目录");
+            result.IsSuccess = false;
+            _logger.LogWarning("资源清理因引擎查询失败而中止: {ResourceName}: {Errors}",
+                request.ResourceName,
+                string.Join("; ", result.Errors));
+            return result;
+        }
+
+        if (!request.ConfigOnly && request.ResourceType == UnifiedResourceType.Images)
+        {
+            try
+            {
+                var (containerName, imageReference) = await GetConfiguredReferencesAsync(request.ResourceName, cancellationToken);
+                if (request.RemoveContainers &&
+                    !string.IsNullOrWhiteSpace(containerName) &&
+                    !containers.Contains(containerName, StringComparer.OrdinalIgnoreCase))
+                {
+                    containers.Add(containerName);
+                }
+                if (request.RemoveImages &&
+                    !string.IsNullOrWhiteSpace(imageReference) &&
+                    !images.Contains(imageReference, StringComparer.OrdinalIgnoreCase))
+                {
+                    images.Add(imageReference);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                result.Errors.Add($"读取资源配置失败: {ex.Message}");
+                result.Details.Add("无法确认关联容器或镜像，已保留配置目录");
+                result.IsSuccess = false;
+                return result;
             }
         }
 
@@ -172,6 +261,7 @@ public class ResourceCleanupService : IResourceCleanupService
             result.RemovedImages.AddRange(images);
             result.ConfigDirectoryRemoved = request.RemoveConfigDirectory &&
                 _fileSystemService.DirectoryExists(GetResourcePath(request.ResourceType, request.ResourceName));
+            result.Details.Add("🔍 试运行完成，未删除任何资源");
             result.IsSuccess = true;
             return result;
         }
@@ -204,6 +294,13 @@ public class ResourceCleanupService : IResourceCleanupService
 
         if (request.RemoveConfigDirectory)
         {
+            if (result.Errors.Count > 0)
+            {
+                result.Details.Add("关联资源删除失败，已保留配置目录以便后续重试");
+                result.IsSuccess = false;
+                return result;
+            }
+
             var resourcePath = GetResourcePath(request.ResourceType, request.ResourceName);
 
             if (!_fileSystemService.DirectoryExists(resourcePath))
@@ -319,8 +416,14 @@ public class ResourceCleanupService : IResourceCleanupService
             return _engineCommand;
         }
 
-        var engine = await _containerEngineFactory.GetPreferredEngineAsync();
-        _engineCommand = engine?.Type == ContainerEngineType.Docker ? "docker" : "podman";
+        var engine = await _containerEngineFactory.GetPreferredEngineAsync()
+            ?? throw new InvalidOperationException("没有可用的容器引擎");
+        _engineCommand = engine.Type switch
+        {
+            ContainerEngineType.Docker => "docker",
+            ContainerEngineType.Podman => "podman",
+            _ => throw new InvalidOperationException("没有可用的容器引擎")
+        };
         return _engineCommand;
     }
 

@@ -48,27 +48,22 @@ public class SystemDetectionService : ISystemDetectionService
         _logger.LogDebug("开始检测容器引擎");
 
         var preferredEngine = _interactionPolicy?.PreferredEngine;
-        var preferDockerCompatible = string.Equals(preferredEngine, "kiri", StringComparison.OrdinalIgnoreCase) ||
-                                      string.Equals(preferredEngine, "docker", StringComparison.OrdinalIgnoreCase);
 
-        if (preferDockerCompatible)
+        // 显式选择引擎时只检测该引擎，不能回退到其他引擎。
+        if (string.Equals(preferredEngine, "kiri", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(preferredEngine, "docker", StringComparison.OrdinalIgnoreCase))
         {
-            var preferredDockerInfo = await CheckContainerEngineAsync(ContainerEngineType.Docker, "docker");
-            if (preferredDockerInfo.IsAvailable)
-            {
-                return preferredDockerInfo;
-            }
-
-            var fallbackPodmanInfo = await CheckContainerEngineAsync(ContainerEngineType.Podman, "podman");
-            if (fallbackPodmanInfo.IsAvailable || fallbackPodmanInfo.Type == ContainerEngineType.Podman)
-            {
-                return fallbackPodmanInfo;
-            }
-
-            return preferredDockerInfo;
+            var useKiriContext = string.Equals(preferredEngine, "kiri", StringComparison.OrdinalIgnoreCase);
+            Environment.SetEnvironmentVariable("DOCKER_CONTEXT", useKiriContext ? "kiri" : null);
+            return await CheckContainerEngineAsync(ContainerEngineType.Docker, "docker");
         }
 
-        // 优先检测 Podman (对应 deck-shell 的优先级)
+        if (string.Equals(preferredEngine, "podman", StringComparison.OrdinalIgnoreCase))
+        {
+            return await CheckContainerEngineAsync(ContainerEngineType.Podman, "podman");
+        }
+
+        // 自动检测：优先检测 Podman (对应 deck-shell 的优先级)
         var podmanInfo = await CheckContainerEngineAsync(ContainerEngineType.Podman, "podman");
         if (podmanInfo.IsAvailable)
         {
@@ -473,7 +468,7 @@ public class SystemDetectionService : ISystemDetectionService
         }
     }
 
-    private async Task<ContainerEngineInfo> CheckContainerEngineAsync(ContainerEngineType type, string command)
+    protected virtual async Task<ContainerEngineInfo> CheckContainerEngineAsync(ContainerEngineType type, string command)
     {
         try
         {

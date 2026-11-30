@@ -32,6 +32,7 @@ build/output/
 # Dev Environment
 .deck/templates/
 .deck/images/
+# 保留 .deck/custom/ 用于版本控制
 
 dist/
 build/

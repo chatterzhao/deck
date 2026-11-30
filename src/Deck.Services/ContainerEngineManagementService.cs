@@ -163,7 +163,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
             _consoleUIService.ShowInfo("💡 Podman官方不推荐通过Homebrew安装，可能存在稳定性问题");
             _consoleUIService.ShowInfo("💡 建议卸载brew版本并安装官方版本以获得更好的体验");
 
-            var reinstall = _consoleUIService.ShowConfirmation("是否卸载当前版本并重新安装官方版本？");
+            var reinstall = await ConfirmAsync("是否卸载当前版本并重新安装官方版本？");
             if (reinstall)
             {
                 // 尝试卸载brew版本
@@ -260,9 +260,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
                 return false;
             }
 
-            var existingDetected = await existingSystemService.DetectContainerEngineAsync();
-            _consoleUIService.ShowInfo(existingDetected.IsAvailable ? "✅ Kiri 已安装并可用" : "Kiri 已安装，请等待引擎启动后运行 deck doctor");
-            return true;
+            return await ReportEngineReadinessAsync("kiri", existingSystemService);
         }
 
         var systemService = new SystemDetectionService(_loggerFactory.CreateLogger<SystemDetectionService>(), _interactionPolicy);
@@ -309,14 +307,29 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
             _consoleUIService.ShowWarning("Docker 已安装，请手动启动 Docker Desktop");
         }
 
-        var detected = await systemService.DetectContainerEngineAsync();
-        if (!detected.IsAvailable)
+        return await ReportEngineReadinessAsync(normalizedEngine, systemService);
+    }
+
+    private async Task<bool> ReportEngineReadinessAsync(string engine, SystemDetectionService systemService)
+    {
+        if (engine == "docker")
         {
-            _consoleUIService.ShowWarning($"{normalizedEngine} 已安装，但引擎尚未就绪；请启动应用后运行 deck doctor");
-            return true;
+            Environment.SetEnvironmentVariable("DOCKER_CONTEXT", null);
+        }
+        else if (engine == "kiri")
+        {
+            Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "kiri");
         }
 
-        _consoleUIService.ShowSuccess($"✅ {normalizedEngine} 安装完成");
+        var detected = await systemService.DetectContainerEngineAsync();
+        var expectedType = engine == "podman" ? ContainerEngineType.Podman : ContainerEngineType.Docker;
+        if (!detected.IsAvailable || detected.Type != expectedType)
+        {
+            _consoleUIService.ShowWarning($"{engine} 已安装，但引擎尚未就绪；请启动应用后运行 deck doctor");
+            return false;
+        }
+
+        _consoleUIService.ShowSuccess($"✅ {engine} 安装完成，引擎已就绪");
         return true;
     }
 
@@ -338,10 +351,14 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
                 detected = await systemService.DetectContainerEngineAsync();
             }
 
-            _consoleUIService.ShowInfo(detected.IsAvailable
-                ? "✅ Podman 与 compose provider 已安装并可用"
-                : "Podman 与 compose provider 已安装，请启动 Podman Machine 后运行 deck doctor");
-            return true;
+            if (detected.IsAvailable && detected.Type == ContainerEngineType.Podman)
+            {
+                _consoleUIService.ShowInfo("✅ Podman 与 compose provider 已安装并可用");
+                return true;
+            }
+
+            _consoleUIService.ShowWarning("Podman 已安装，但引擎尚未就绪；请启动 Podman Machine 后运行 deck doctor");
+            return false;
         }
 
         if (systemInfo.OperatingSystem == OperatingSystemType.MacOS)
@@ -410,7 +427,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
 
         if (!install)
         {
-            install = _consoleUIService.ShowConfirmation("是否尝试自动安装Podman和podman-compose？");
+            install = await ConfirmAsync("是否尝试自动安装Podman和podman-compose？");
         }
         if (!install)
         {
@@ -509,8 +526,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
                 await InitializePodmanMachineAsync();
             }
 
-            _consoleUIService.ShowSuccess("✅ Podman环境准备就绪");
-            return true;
+            return await ReportEngineReadinessAsync("podman", systemService);
         }
         else
         {
@@ -573,6 +589,22 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
         };
     }
 
+    private Task<bool> ConfirmAsync(string message)
+    {
+        if (_interactionPolicy.AssumeYes)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (!_interactionPolicy.CanPrompt)
+        {
+            _consoleUIService.ShowError("非交互模式下不会执行需要确认的操作");
+            return Task.FromResult(false);
+        }
+
+        return Task.FromResult(_consoleUIService.ShowConfirmation(message));
+    }
+
     private Task<bool> ConfirmEngineInstallationAsync(string engine, PodmanInstallCommand installCommand)
     {
         _consoleUIService.ShowInfo($"📦 准备安装 {engine}");
@@ -596,7 +628,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
             return Task.FromResult(false);
         }
 
-        return Task.FromResult(_consoleUIService.ShowConfirmation($"是否继续安装 {engine}？"));
+        return ConfirmAsync($"是否继续安装 {engine}？");
     }
 
     private void ShowDockerCompatibleManualInstructions(string engine, SystemInfo systemInfo)
@@ -1061,7 +1093,7 @@ public class ContainerEngineManagementService : IContainerEngineManagementServic
             // 如果包管理器不可用或未安装 podman-compose，则检查是否有 pip3
             if (!IsCommandAvailable("pip3"))
             {
-                var userConsent = _consoleUIService.ShowConfirmation("⚠️ 没有检测到pip3，是否要安装Python3和pip3？");
+                var userConsent = await ConfirmAsync("⚠️ 没有检测到pip3，是否要安装Python3和pip3？");
                 if (userConsent)
                 {
                     // 用户同意安装Python3和pip3

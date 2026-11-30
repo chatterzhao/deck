@@ -25,7 +25,9 @@ public class ResourceCleanupServiceTests
     {
         _fileSystemMock = new Mock<IFileSystemService>();
         _processRunnerMock = new Mock<IProcessRunner>();
-        _engineFactoryMock.Setup(x => x.GetPreferredEngineAsync()).ReturnsAsync((IContainerEngine?)null);
+        var podmanEngine = new Mock<IContainerEngine>();
+        podmanEngine.SetupGet(engine => engine.Type).Returns(ContainerEngineType.Podman);
+        _engineFactoryMock.Setup(x => x.GetPreferredEngineAsync()).ReturnsAsync(podmanEngine.Object);
 
         _service = new ResourceCleanupService(
             NullLogger<ResourceCleanupService>.Instance,
@@ -126,7 +128,7 @@ public class ResourceCleanupServiceTests
     }
 
     [Fact]
-    public async Task CleanupAsync_WhenEngineUnavailable_ShouldStillDeleteConfigDirectory()
+    public async Task CleanupAsync_WhenEngineUnavailable_ShouldFailAndPreserveConfigDirectory()
     {
         // Arrange
         _processRunnerMock
@@ -142,11 +144,76 @@ public class ResourceCleanupServiceTests
         });
 
         // Assert
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeFalse();
+        result.Errors.Should().Contain(error => error.Contains("查询关联容器失败"));
         result.RemovedContainers.Should().BeEmpty();
         result.RemovedImages.Should().BeEmpty();
+        result.ConfigDirectoryRemoved.Should().BeFalse();
+        result.Details.Should().Contain(detail => detail.Contains("已保留配置目录"));
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ImagesResourcePath, true), Times.Never);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WhenImageQueryFails_ShouldPreserveConfigDirectory()
+    {
+        SetupConfigDirectoryExists();
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string arguments, CancellationToken _) => arguments.StartsWith("images")
+                ? new ProcessExecutionResult { ExitCode = 1, StandardError = "image inventory unavailable" }
+                : new ProcessExecutionResult { ExitCode = 0, StandardOutput = ResourceName });
+
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName
+        });
+
+        result.IsSuccess.Should().BeFalse();
+        result.Errors.Should().Contain(error => error.Contains("查询关联镜像失败"));
+        result.ConfigDirectoryRemoved.Should().BeFalse();
+        _processRunnerMock.Verify(
+            runner => runner.RunAsync("podman", It.Is<string>(arguments => arguments.StartsWith("rm ")), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WhenConfigOnlyRequested_ShouldNotQueryEngine()
+    {
+        SetupConfigDirectoryExists();
+
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName,
+            ConfigOnly = true
+        });
+
+        result.IsSuccess.Should().BeTrue();
         result.ConfigDirectoryRemoved.Should().BeTrue();
+        _processRunnerMock.Verify(
+            runner => runner.RunAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
         _fileSystemMock.Verify(fileSystem => fileSystem.SafeDeleteDirectoryAsync(ImagesResourcePath, true), Times.Once);
+    }
+
+    [Fact]
+    public async Task CleanupAsync_WhenInventoryIsEmpty_ShouldDeleteConfigDirectory()
+    {
+        SetupConfigDirectoryExists();
+        _processRunnerMock
+            .Setup(runner => runner.RunAsync("podman", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult { ExitCode = 0 });
+
+        var result = await _service.CleanupAsync(new ResourceCleanupRequest
+        {
+            ResourceType = UnifiedResourceType.Images,
+            ResourceName = ResourceName
+        });
+
+        result.IsSuccess.Should().BeTrue();
+        result.ConfigDirectoryRemoved.Should().BeTrue();
     }
 
     [Fact]
