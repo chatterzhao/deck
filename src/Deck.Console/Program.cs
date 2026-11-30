@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text;
 using Deck.Console.Commands;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
@@ -6,6 +7,16 @@ using Deck.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+
+if (Console.IsOutputRedirected)
+{
+    Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+}
+
+if (Console.IsInputRedirected)
+{
+    Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+}
 
 // 创建主机并配置服务
 var host = Host.CreateDefaultBuilder(args)

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use uuid::Uuid;
 
 #[derive(Default, Clone)]
@@ -51,18 +51,31 @@ struct ProjectSnapshot {
     images: Vec<ResourceInfo>,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct OperationOutput {
-    operation_id: String,
-    line: String,
+struct DesktopSettings {
+    cli_path: Option<String>,
+    engine: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct OperationExit {
-    operation_id: String,
-    code: i32,
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum OperationMessage {
+    Stdout {
+        #[serde(rename = "operationId")]
+        operation_id: String,
+        line: String,
+    },
+    Stderr {
+        #[serde(rename = "operationId")]
+        operation_id: String,
+        line: String,
+    },
+    Exit {
+        #[serde(rename = "operationId")]
+        operation_id: String,
+        code: i32,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,6 +90,8 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             deck_info,
+            load_settings,
+            save_settings,
             scan_project,
             run_deck,
             cancel_operation,
@@ -88,10 +103,12 @@ pub fn run() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let state = window.state::<AppState>();
-                let mut terminals = state.terminals.lock();
-                for (_, session) in terminals.drain() {
-                    session.child.lock().kill().ok();
-                }
+                let terminals = state.terminals.clone();
+                thread::spawn(move || {
+                    for (_, session) in terminals.lock().drain() {
+                        session.child.lock().kill().ok();
+                    }
+                });
             }
         })
         .run(tauri::generate_context!())
@@ -151,6 +168,33 @@ fn find_deck(explicit_path: Option<&str>) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
+fn load_settings() -> Result<DesktopSettings, String> {
+    let path = settings_path();
+    if !path.is_file() {
+        return Ok(DesktopSettings::default());
+    }
+    let json = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    serde_json::from_str(&json).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_settings(settings: DesktopSettings) -> Result<(), String> {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(&settings).map_err(|error| error.to_string())?;
+    fs::write(path, json).map_err(|error| error.to_string())
+}
+
+fn settings_path() -> PathBuf {
+    PathBuf::from(std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default())
+        .join(".deck")
+        .join("desktop")
+        .join("settings.json")
+}
+
+#[tauri::command]
 fn scan_project(root: String) -> Result<ProjectSnapshot, String> {
     let root_path = PathBuf::from(&root);
     if !root_path.is_dir() {
@@ -200,9 +244,9 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
 }
 
 #[tauri::command]
-fn run_deck(
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
+async fn run_deck(
+    state: tauri::State<'_, AppState>,
+    channel: tauri::ipc::Channel<OperationMessage>,
     cli_path: String,
     args: Vec<String>,
     cwd: String,
@@ -242,39 +286,75 @@ fn run_deck(
     let stdout = child.stdout.take().ok_or("无法读取命令输出")?;
     let stderr = child.stderr.take().ok_or("无法读取错误输出")?;
 
-    let stdout_app = app.clone();
+    let stdout_channel = channel.clone();
     let stdout_id = operation_id.clone();
-    thread::spawn(move || stream_lines(stdout_app, stdout_id, BufReader::new(stdout), "deck://stdout"));
-    let stderr_app = app.clone();
+    thread::spawn(move || {
+        stream_lines(stdout_channel, stdout_id, stdout, OperationStream::Stdout);
+    });
+    let stderr_channel = channel.clone();
     let stderr_id = operation_id.clone();
-    thread::spawn(move || stream_lines(stderr_app, stderr_id, BufReader::new(stderr), "deck://stderr"));
+    thread::spawn(move || {
+        stream_lines(stderr_channel, stderr_id, stderr, OperationStream::Stderr);
+    });
 
-    let exit_app = app.clone();
+    let exit_channel = channel;
     let exit_id = operation_id.clone();
     let exit_state = state.inner().clone();
     thread::spawn(move || {
         let code = child.wait().map(|status| status.code().unwrap_or(-1)).unwrap_or(-1);
         exit_state.operations.lock().remove(&exit_id);
-        exit_app.emit("deck://exit", OperationExit { operation_id: exit_id, code }).ok();
+        let _ = exit_channel.send(OperationMessage::Exit {
+            operation_id: exit_id,
+            code,
+        });
     });
 
     Ok(operation_id)
 }
 
-fn stream_lines<R: BufRead>(app: tauri::AppHandle, operation_id: String, reader: R, event: &str) {
-    for line in reader.lines().map_while(Result::ok) {
-        let payload = OperationOutput {
-            operation_id: operation_id.clone(),
-            line,
+#[derive(Clone, Copy)]
+enum OperationStream {
+    Stdout,
+    Stderr,
+}
+
+fn stream_lines<R: Read>(
+    channel: tauri::ipc::Channel<OperationMessage>,
+    operation_id: String,
+    reader: R,
+    stream: OperationStream,
+) {
+    let mut reader = BufReader::new(reader);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader.read_until(b'\n', &mut buffer) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        while buffer.ends_with(b"\n") || buffer.ends_with(b"\r") {
+            buffer.pop();
+        }
+        let line = String::from_utf8_lossy(&buffer).into_owned();
+        let message = match stream {
+            OperationStream::Stdout => OperationMessage::Stdout {
+                operation_id: operation_id.clone(),
+                line,
+            },
+            OperationStream::Stderr => OperationMessage::Stderr {
+                operation_id: operation_id.clone(),
+                line,
+            },
         };
-        if app.emit(event, payload).is_err() {
+        if channel.send(message).is_err() {
             break;
         }
     }
 }
 
 #[tauri::command]
-fn cancel_operation(state: tauri::State<AppState>, operation_id: String) -> Result<(), String> {
+fn cancel_operation(state: tauri::State<'_, AppState>, operation_id: String) -> Result<(), String> {
     let pid = state
         .operations
         .lock()
@@ -300,13 +380,14 @@ fn cancel_operation(state: tauri::State<AppState>, operation_id: String) -> Resu
 }
 
 #[tauri::command]
-fn terminal_open(
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
+async fn terminal_open(
+    state: tauri::State<'_, AppState>,
     cwd: String,
     shell: Option<String>,
     cols: u16,
     rows: u16,
+    data_channel: tauri::ipc::Channel<String>,
+    exit_channel: tauri::ipc::Channel<()>,
 ) -> Result<String, String> {
     let id = Uuid::new_v4().to_string();
     let system = native_pty_system();
@@ -329,9 +410,7 @@ fn terminal_open(
     let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
     let master = pair.master;
 
-    let output_app = app.clone();
-    let output_id = id.clone();
-    thread::spawn(move || stream_terminal(output_app, output_id, reader));
+    thread::spawn(move || stream_terminal(data_channel, exit_channel, reader));
     state.terminals.lock().insert(
         id.clone(),
         PtySession {
@@ -351,7 +430,11 @@ fn default_shell() -> String {
     }
 }
 
-fn stream_terminal<R: Read>(app: tauri::AppHandle, id: String, mut reader: R) {
+fn stream_terminal<R: Read>(
+    data_channel: tauri::ipc::Channel<String>,
+    exit_channel: tauri::ipc::Channel<()>,
+    mut reader: R,
+) {
     let mut buffer = [0_u8; 8192];
     loop {
         let read = match reader.read(&mut buffer) {
@@ -360,15 +443,15 @@ fn stream_terminal<R: Read>(app: tauri::AppHandle, id: String, mut reader: R) {
             Err(_) => break,
         };
         let data = BASE64.encode(&buffer[..read]);
-        if app.emit(format!("terminal://data/{id}").as_str(), data).is_err() {
+        if data_channel.send(data).is_err() {
             break;
         }
     }
-    app.emit(format!("terminal://exit/{id}").as_str(), ()).ok();
+    let _ = exit_channel.send(());
 }
 
 #[tauri::command]
-fn terminal_write(state: tauri::State<AppState>, id: String, data: String) -> Result<(), String> {
+async fn terminal_write(state: tauri::State<'_, AppState>, id: String, data: String) -> Result<(), String> {
     let bytes = BASE64.decode(data).map_err(|error| error.to_string())?;
     let terminals = state.terminals.lock();
     let session = terminals.get(&id).ok_or("终端会话不存在")?;
@@ -381,8 +464,8 @@ fn terminal_write(state: tauri::State<AppState>, id: String, data: String) -> Re
 }
 
 #[tauri::command]
-fn terminal_resize(
-    state: tauri::State<AppState>,
+async fn terminal_resize(
+    state: tauri::State<'_, AppState>,
     id: String,
     cols: u16,
     rows: u16,
@@ -401,7 +484,7 @@ fn terminal_resize(
 }
 
 #[tauri::command]
-fn terminal_close(state: tauri::State<AppState>, id: String) -> Result<(), String> {
+async fn terminal_close(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
     let session = state.terminals.lock().remove(&id).ok_or("终端会话不存在")?;
     session.child.lock().kill().map_err(|error| error.to_string())?;
     Ok(())
@@ -410,6 +493,18 @@ fn terminal_close(state: tauri::State<AppState>, id: String) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operation_message_serializes_channel_contract() {
+        let message = OperationMessage::Stdout {
+            operation_id: "operation-1".to_string(),
+            line: "ready".to_string(),
+        };
+        let value = serde_json::to_value(message).unwrap();
+        assert_eq!(value["kind"], "stdout");
+        assert_eq!(value["operationId"], "operation-1");
+        assert_eq!(value["line"], "ready");
+    }
 
     #[test]
     fn scan_resources_reads_completeness_and_container_name() {

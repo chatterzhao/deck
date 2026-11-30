@@ -329,10 +329,11 @@ podman system prune -f
 
 ## 🖥️ Deck Desktop
 
-Deck Desktop 是 CLI 的图形化控制台，提供项目概览、Templates/Custom/Images 管理、命令输出面板和内嵌终端。业务逻辑仍由 `deck` CLI 执行，桌面端通过结构化参数调用，不直接操作 Podman/Docker。
+Deck Desktop 是 CLI 的图形化控制台，提供项目概览、Templates/Custom/Images 管理、模板与镜像源操作、命令输出面板和多标签内嵌终端。业务逻辑仍由 `deck` CLI 执行，桌面端通过结构化参数调用，不直接操作 Podman/Docker。
 
 - 架构与边界：[docs/desktop/architecture.md](docs/desktop/architecture.md)
 - 实施计划与验收：[docs/desktop/implementation-plan.md](docs/desktop/implementation-plan.md)
+- 桌面开发与打包：[desktop/README.md](desktop/README.md)
 
 开发：
 

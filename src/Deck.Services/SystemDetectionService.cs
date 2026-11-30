@@ -14,6 +14,9 @@ namespace Deck.Services;
 /// </summary>
 public class SystemDetectionService : ISystemDetectionService
 {
+    private static readonly TimeSpan CommandProbeTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan StateProbeTimeout = TimeSpan.FromSeconds(15);
+
     private readonly ILogger<SystemDetectionService> _logger;
     private readonly IUserInteractionPolicy? _interactionPolicy;
 
@@ -488,7 +491,7 @@ public class SystemDetectionService : ISystemDetectionService
             process.Start();
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            using var timeout = new CancellationTokenSource(CommandProbeTimeout);
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -522,12 +525,15 @@ public class SystemDetectionService : ISystemDetectionService
                 // 对于 Podman，还需要检查 machine 状态 (仅限 macOS/Windows)
                 if (type == ContainerEngineType.Podman && !RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
                 {
-                    if (!await IsCommandAvailableAsync("podman", "info"))
+                    // 不用 `podman info` 探测：machine 未启动时它可能阻塞并触发隐式启动
+                    var machineStatus = await CheckPodmanMachineStatusAsync();
+                    if (!machineStatus.IsRunning)
                     {
-                        var machineStatus = await CheckPodmanMachineStatusAsync();
                         _logger.LogWarning("Podman machine 未运行，需要初始化: {Message}", machineStatus.ErrorMessage);
                         engineInfo.IsAvailable = false;
                         engineInfo.ErrorMessage = $"Podman machine 未运行: {machineStatus.ErrorMessage}";
+                        // machine 未运行时 compose 探测必然失败，跳过以免再等一次超时
+                        return engineInfo;
                     }
                 }
 
@@ -575,7 +581,6 @@ public class SystemDetectionService : ISystemDetectionService
     /// </summary>
     private async Task<(bool IsConnected, int ConnectedServicesCount)> CheckBasicNetworkConnectivityAsync()
     {
-        var connectedServices = 0;
         var testUrls = new[]
         {
             "8.8.8.8",           // Google DNS
@@ -584,23 +589,22 @@ public class SystemDetectionService : ISystemDetectionService
             "docker.io"          // Docker Hub
         };
 
-        foreach (var url in testUrls)
+        var replies = await Task.WhenAll(testUrls.Select(async url =>
         {
             try
             {
                 using var ping = new Ping();
                 var reply = await ping.SendPingAsync(url, 3000);
-                if (reply.Status == IPStatus.Success)
-                {
-                    connectedServices++;
-                }
+                return reply.Status == IPStatus.Success;
             }
             catch
             {
                 // 忽略单个服务的检测错误
+                return false;
             }
-        }
+        }));
 
+        var connectedServices = replies.Count(connected => connected);
         return (connectedServices > 0, connectedServices);
     }
 
@@ -630,7 +634,7 @@ public class SystemDetectionService : ISystemDetectionService
 
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            using var timeout = new CancellationTokenSource(StateProbeTimeout);
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -716,7 +720,7 @@ public class SystemDetectionService : ISystemDetectionService
             listProcess.Start();
             var listOutputTask = listProcess.StandardOutput.ReadToEndAsync();
             var listErrorTask = listProcess.StandardError.ReadToEndAsync();
-            using var listTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            using var listTimeout = new CancellationTokenSource(StateProbeTimeout);
             try
             {
                 await listProcess.WaitForExitAsync(listTimeout.Token);

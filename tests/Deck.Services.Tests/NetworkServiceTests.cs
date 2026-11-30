@@ -101,7 +101,7 @@ public class NetworkServiceTests : IDisposable
     {
         // Arrange
         var repositoryUrl = "https://test-repo.com/test.git";
-        SetupHttpClientMock(HttpStatusCode.OK, TimeSpan.FromMilliseconds(200));
+        SetupHttpClientMock(HttpStatusCode.OK, TimeSpan.FromSeconds(2));
 
         // Act
         var result = await _networkService.TestTemplateRepositoryAsync(repositoryUrl, 100); // 100ms超时

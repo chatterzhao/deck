@@ -20,3 +20,11 @@ export function buildStartArgs(kind: DesktopResourceKind, name: string, engine: 
 export function buildLifecycleArgs(action: "stop" | "restart" | "logs", name: string, engine: string): string[] {
   return [action, name, "--engine", engine];
 }
+
+export function buildImageCleanArgs(name: string, engine: string): string[] {
+  return ["images", "clean", "--name", name, "--yes", "--engine", engine];
+}
+
+export function buildCustomCleanArgs(name: string): string[] {
+  return ["custom", "clean", name, "--yes"];
+}
