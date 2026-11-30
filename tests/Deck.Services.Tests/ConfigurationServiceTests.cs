@@ -100,6 +100,15 @@ public class ConfigurationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetConfigForQueryAsync_WhenConfigFileNotExists_ShouldNotCreateConfig()
+    {
+        var config = await _configurationService.GetConfigForQueryAsync();
+
+        Assert.NotNull(config);
+        Assert.False(_configurationService.ConfigExists());
+    }
+
+    [Fact]
     public async Task GetConfigAsync_WhenConfigFileNotExists_ShouldCreateDefaultConfig()
     {
         // Arrange - 确保配置文件不存在

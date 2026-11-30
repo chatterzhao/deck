@@ -19,6 +19,11 @@ public interface IDirectoryManagementService
     Task<ThreeLayerOptions> GetThreeLayerOptionsAsync();
 
     /// <summary>
+    /// 获取三层配置列表但不初始化 .deck（用于只读查询）
+    /// </summary>
+    Task<ThreeLayerOptions> GetThreeLayerOptionsForQueryAsync();
+
+    /// <summary>
     /// 验证目录结构完整性
     /// </summary>
     Task<DirectoryStructureResult> ValidateDirectoryStructureAsync();

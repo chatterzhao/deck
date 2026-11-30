@@ -62,7 +62,7 @@ public class RegistryCommand
     {
         try
         {
-            var config = await _configurationService.GetConfigAsync();
+            var config = await _configurationService.GetConfigForQueryAsync();
 
             _consoleDisplay.ShowInfo("📦 当前镜像源配置");
             _consoleDisplay.ShowInfo($"   项目首选: {config.Registry?.PreferredMirror ?? "未配置"}");

@@ -54,7 +54,7 @@ public class PsCommand
             _consoleDisplay.WriteLine();
 
             // 获取三层配置选项
-            var threeLayerOptions = await _directoryManagement.GetThreeLayerOptionsAsync();
+            var threeLayerOptions = await _directoryManagement.GetThreeLayerOptionsForQueryAsync();
             if (threeLayerOptions == null)
             {
                 _consoleDisplay.ShowInfo("📋 当前目录未初始化 .deck 配置");
