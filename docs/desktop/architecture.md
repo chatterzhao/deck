@@ -41,7 +41,7 @@ Deck 借鉴其“本地 WebView + xterm + 结构化消息”的信息架构，�
 
 ```text
 Tauri WebView (React)
-  | invoke / listen
+  | invoke / Channel
   v
 Tauri Rust Core
   |-- Deck Runner ---- deck.exe / deck (CLI sidecar)
@@ -61,7 +61,7 @@ Tauri Rust Core
 ### 4.2 Deck Runner
 
 - 接收结构化参数数组，不使用 `cmd /c` 或 `sh -c` 拼接用户输入。
-- 为每次操作生成 `operationId`，流式发送 `deck://stdout`、`deck://stderr`、`deck://exit`。
+- 为每次操作生成 `operationId`，通过独立 Tauri Channel 流式发送 stdout、stderr 与 exit，避免全局事件权限和启动竞态。
 - 支持取消：Windows 使用任务树终止，Unix 使用进程组信号。
 - 命令工作目录固定为用户选择的项目根目录。
 - 环境变量仅在子进程中设置，例如 `--engine kiri` 对应 `DOCKER_CONTEXT=kiri`。
@@ -70,11 +70,11 @@ Tauri Rust Core
 
 每个终端有独立会话 ID：
 
-- `terminal_open { cwd, shell?, cols, rows } -> id`
+- `terminal_open { cwd, shell?, cols, rows, dataChannel, exitChannel } -> id`
 - `terminal_write { id, dataBase64 }`
 - `terminal_resize { id, cols, rows }`
 - `terminal_close { id }`
-- 事件 `terminal://data/{id}` 使用 Base64 传递原始字节，避免 UTF-8 有损转换。
+- 独立 Channel 使用 Base64 传递 PTY 原始字节，避免 UTF-8 有损转换和首屏输出丢失。
 
 终端关闭时释放 PTY、读取线程与子进程。应用退出时关闭全部会话。
 
@@ -88,20 +88,20 @@ Tauri Rust Core
 - `.deck/images/<name>/.deck-metadata`：镜像、容器名、构建状态。
 - `.deck/images/<name>/{Dockerfile,compose.yaml,.env}`：配置完整性。
 
-运行状态以 `deck ps --all` 和元数据容器名为准；桌面端不自行推断容器命名规则。后续可为 CLI 增加结构化 JSON 输出，桌面端将优先消费该接口。
+桌面展示配置完整性和元数据容器名；实时运行状态通过 `deck ps` 命令输出查看，前端不自行推断容器命名规则。后续可为 CLI 增加结构化 JSON 输出，桌面端将优先消费该接口。
 
 ## 6. UI 信息架构
 
 - **Overview**：项目路径、Deck/引擎状态、快速诊断、资源数量。
 - **Environments**：Images/Custom/Templates 列表，Start/Stop/Restart/Logs/Shell/Clean 操作。
-- **Terminal**：可拖拽高度的底部终端抽屉，支持多标签、清屏、关闭与容器 Shell。
-- **Settings**：CLI 路径、默认引擎、主题、终端字体与回滚大小。
+- **Terminal**：可显示/隐藏的底部终端抽屉，支持多标签、关闭与容器 Shell。
+- **Settings**：CLI 路径与默认引擎。
 
 所有长操作进入 Operations 面板，显示流式输出与退出码；失败时保留完整输出。
 
 ## 7. 安全约束
 
-- Tauri capability 仅暴露必要的 invoke/event/file dialog，不启用远程 URL 加载。
+- Tauri capability 仅对 `main` 窗口暴露必要的 invoke/Channel/file dialog，不启用远程 URL 加载。
 - CSP 禁止外部脚本、样式与连接；xterm 与前端资源本地打包。
 - 用户输入通过 argv 传递，不进入 Shell 命令字符串。
 - 破坏性操作必须在 UI 确认，并保留 CLI 自身确认。

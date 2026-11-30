@@ -34,6 +34,8 @@ select, input { background: #111b2d; color: #e8eef8; border: 1px solid #2a3a53; 
 .stat strong { display: block; font-size: 26px; color: #38bdf8; }
 .stat span, .muted { color: #8fa1ba; font-size: 12px; }
 .project-path { margin-top: 12px; color: #8fa1ba; font-family: Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.project-form { display: flex; gap: 8px; margin-top: 10px; }
+.project-form input { flex: 1; min-width: 0; }
 .settings label { display: grid; gap: 6px; color: #9fb0c8; font-size: 12px; }
 .settings input { width: 100%; }
 .error-banner { background: #4c1d2b; color: #fecdd3; padding: 12px; border-radius: 10px; margin-bottom: 16px; display: flex; justify-content: space-between; }
@@ -54,3 +56,9 @@ select, input { background: #111b2d; color: #e8eef8; border: 1px solid #2a3a53; 
 .terminal-toolbar span { color: #7f92ad; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terminal-toolbar button { margin-left: auto; padding: 4px 9px; }
 .terminal-host { flex: 1; min-height: 0; padding: 8px 10px; }
+.terminal-tabs { display: flex; gap: 4px; overflow-x: auto; flex: 1; }
+.terminal-tabs button { padding: 4px 9px; font-size: 11px; background: transparent; color: #8fa1ba; }
+.terminal-tabs button.active { background: #253247; color: #fff; }
+.template-actions { display: flex; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid #20304a; }
+.registry-form { display: flex; gap: 8px; }
+.registry-form input { flex: 1; }

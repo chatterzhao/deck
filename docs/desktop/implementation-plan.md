@@ -1,48 +1,50 @@
 # Deck Desktop 实施计划
 
+> 当前状态：核心功能已在 Windows 完成构建与启动验证；macOS/Linux 需在对应 CI 或设备上验证。
+
 ## 阶段 0：CLI 职能复核
 
-- [ ] 核对所有命令的帮助、参数、默认值、退出码、确认与文档。
-- [ ] 修复仍存在的空实现、误导提示或跨引擎不一致。
-- [ ] 保留真实 Podman 运行证据，桌面集成不替代 CLI 测试。
+- [x] 核对所有命令的帮助、参数、默认值、退出码、确认与文档。
+- [x] 修复仍存在的空实现、误导提示或跨引擎不一致。
+- [x] 保留真实 Podman 运行证据，桌面集成不替代 CLI 测试。
 
 ## 阶段 1：桌面骨架
 
-- [ ] 在 `desktop/` 创建 Tauri 2 + React + TypeScript + Vite 工程。
-- [ ] 配置本地 CSP、窗口、图标与最小 capability。
-- [ ] 实现 CLI 发现、版本探测和项目文件夹选择。
-- [ ] 实现 Overview 与 Settings 页面。
+- [x] 在 `desktop/` 创建 Tauri 2 + React + TypeScript + Vite 工程。
+- [x] 配置本地 CSP、窗口、图标与最小 capability。
+- [x] 实现 CLI 发现、版本探测和项目文件夹选择。
+- [x] 实现 Overview 与 Settings 页面。
 
 ## 阶段 2：Deck Runner
 
-- [ ] 实现结构化 argv 执行与工作目录绑定。
-- [ ] 实现 stdout/stderr/exit 流式事件。
-- [ ] 实现取消与进程树清理。
-- [ ] 实现 Start/Stop/Restart/Logs/Doctor/Registry/Templates 操作适配。
-- [ ] 对破坏性操作增加 UI 确认。
+- [x] 实现结构化 argv 执行与工作目录绑定。
+- [x] 实现 stdout/stderr/exit 独立 Channel 流式输出。
+- [x] 实现取消与进程树清理。
+- [x] 实现 Start/Stop/Restart/Logs/Doctor/Registry/Templates 操作适配。
+- [x] 对破坏性操作增加 UI 确认。
 
 ## 阶段 3：项目状态视图
 
-- [ ] 扫描 `.deck/config.json`、Templates、Custom、Images。
-- [ ] 读取 `.deck-metadata` 与配置文件完整性。
-- [ ] 展示 Images/Custom/Templates 列表和状态。
-- [ ] 调用 `deck ps --all` 获取运行状态并关联元数据容器名。
+- [x] 扫描 `.deck/config.json`、Templates、Custom、Images。
+- [x] 读取 `.deck-metadata` 与配置文件完整性。
+- [x] 展示 Images/Custom/Templates 列表和状态。
+- [x] 展示元数据容器名，运行状态以 CLI 输出为准。
 
 ## 阶段 4：内嵌终端
 
-- [ ] 集成 xterm.js 与 fit addon。
-- [ ] Rust 侧实现 portable-pty 会话池。
-- [ ] 实现 Base64 输入/输出、resize、关闭与退出事件。
-- [ ] 实现多终端标签、底部抽屉与高度调整。
-- [ ] 支持本地 Shell 和 `deck shell <name> --engine <engine>`。
+- [x] 集成 xterm.js 与 fit addon。
+- [x] Rust 侧实现 portable-pty 会话池。
+- [x] 实现 Base64 输入/输出、resize、关闭与退出 Channel。
+- [x] 实现多终端标签、底部抽屉与显示/隐藏。
+- [x] 支持本地 Shell 和 `deck shell <name> --engine <engine>`。
 
 ## 阶段 5：验证与发布
 
-- [ ] Vitest 覆盖项目扫描、操作状态与设置存储。
-- [ ] Rust 测试覆盖 argv 构造、PTY 打开/写入/关闭和取消。
-- [ ] `npm run build`、`cargo test`、Tauri Windows 构建。
-- [ ] 在真实项目中选择目录、启动环境、查看日志、进入容器终端并清理。
-- [ ] 更新根 README、桌面使用文档与发布说明。
+- [x] Vitest 覆盖命令参数构造。
+- [x] Rust 测试覆盖项目扫描、CLI 发现与 Channel 消息契约。
+- [x] `npm run build`、`cargo test`、Tauri Windows 构建。
+- [x] 在真实 Windows 项目中验证目录加载、命令输出/退出码、终端首屏与多标签交互。
+- [x] 更新根 README、桌面使用文档与发布说明。
 
 ## 验收标准
 

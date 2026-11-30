@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildLifecycleArgs, buildStartArgs } from "./commands";
+import { buildCustomCleanArgs, buildImageCleanArgs, buildLifecycleArgs, buildStartArgs } from "./commands";
 
 describe("desktop Deck command construction", () => {
   it("builds an image start command", () => {
@@ -21,5 +21,12 @@ describe("desktop Deck command construction", () => {
     expect(buildLifecycleArgs("logs", "demo dev", "docker")).toEqual([
       "logs", "demo dev", "--engine", "docker",
     ]);
+  });
+
+  it("builds noninteractive cleanup commands", () => {
+    expect(buildImageCleanArgs("demo-dev", "podman")).toEqual([
+      "images", "clean", "--name", "demo-dev", "--yes", "--engine", "podman",
+    ]);
+    expect(buildCustomCleanArgs("my-node")).toEqual(["custom", "clean", "my-node", "--yes"]);
   });
 });

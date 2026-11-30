@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 
@@ -15,6 +14,7 @@ export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelPr
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<string | null>(null);
+  const pendingCommandRef = useRef<string | null>(null);
 
   const writeCommand = useCallback((value: string) => {
     if (sessionRef.current) {
@@ -46,12 +46,18 @@ export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelPr
     fit.fit();
 
     let active = true;
-    let dataUnlisten: Promise<() => void> | null = null;
-    let exitUnlisten: Promise<() => void> | null = null;
+    const dataChannel = new Channel<string>((data) => {
+      terminal.write(decodeBase64(data));
+    });
+    const exitChannel = new Channel<void>(() => {
+      terminal.writeln("\r\n[terminal exited]");
+    });
     void invoke<string>("terminal_open", {
       cwd,
       cols: terminal.cols,
       rows: terminal.rows,
+      dataChannel,
+      exitChannel,
     }).then((id) => {
       if (!active) {
         void invoke("terminal_close", { id });
@@ -59,12 +65,11 @@ export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelPr
       }
       sessionRef.current = id;
       terminal.writeln("Deck terminal ready. Type a command or use Shell on an environment.");
-      dataUnlisten = listen<string>(`terminal://data/${id}`, (event) => {
-        terminal.write(decodeBase64(event.payload));
-      });
-      exitUnlisten = listen(`terminal://exit/${id}`, () => {
-        terminal.writeln("\r\n[terminal exited]");
-      });
+      if (pendingCommandRef.current) {
+        const pending = pendingCommandRef.current;
+        pendingCommandRef.current = null;
+        void invoke("terminal_write", { id, data: encodeBase64(pending) });
+      }
     });
     const inputDisposable = terminal.onData((data) => {
       if (sessionRef.current) {
@@ -74,15 +79,22 @@ export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelPr
         });
       }
     });
-    const resizeObserver = new ResizeObserver(() => fit.fit());
+    const resizeObserver = new ResizeObserver(() => {
+      fit.fit();
+      if (sessionRef.current) {
+        void invoke("terminal_resize", {
+          id: sessionRef.current,
+          cols: terminal.cols,
+          rows: terminal.rows,
+        });
+      }
+    });
     resizeObserver.observe(hostRef.current);
 
     return () => {
       active = false;
       resizeObserver.disconnect();
       inputDisposable.dispose();
-      dataUnlisten?.then((unlisten) => unlisten());
-      exitUnlisten?.then((unlisten) => unlisten());
       if (sessionRef.current) {
         void invoke("terminal_close", { id: sessionRef.current });
       }
@@ -91,7 +103,12 @@ export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelPr
   }, [cwd]);
 
   useEffect(() => {
-    if (command) writeCommand(command);
+    if (!command) return;
+    if (sessionRef.current) {
+      writeCommand(command);
+    } else {
+      pendingCommandRef.current = command;
+    }
   }, [command, writeCommand]);
 
   return <div className="terminal-host" ref={hostRef} />;
