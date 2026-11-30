@@ -30,11 +30,11 @@ public class PodmanRootfsServiceTests
                 new DownloadResult(path, 2 * 1024 * 1024, false, false));
         var service = new PodmanRootfsService(downloader.Object, NullLogger<PodmanRootfsService>.Instance);
 
-        var result = await service.EnsureAsync("5.2.2");
+        var result = await service.EnsureAsync("99.99.99");
 
         var architecture = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "amd64";
         result.Should().Be(destination);
-        requestedUrl.Should().Contain($"5.2-rootfs-{architecture}.tar.zst");
-        destination.Should().EndWith($"5.2-rootfs-{architecture}.tar.zst");
+        requestedUrl.Should().Contain($"99.99-rootfs-{architecture}.tar.zst");
+        destination.Should().EndWith($"99.99-rootfs-{architecture}.tar.zst");
     }
 }

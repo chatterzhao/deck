@@ -210,6 +210,28 @@ public class InteractiveSelectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ShowConfirmationAsync_WithEof_ShouldReturnFalseEvenWhenDefaultIsTrue()
+    {
+        Console.SetIn(new StringReader(string.Empty));
+
+        var result = await _service.ShowConfirmationAsync("Continue?", defaultValue: true);
+
+        result.Should().BeFalse();
+        _consoleOutput.ToString().Should().Contain("EOF");
+    }
+
+    [Fact]
+    public async Task ShowInputAsync_WithEof_ShouldReturnNullInsteadOfUsingDefault()
+    {
+        Console.SetIn(new StringReader(string.Empty));
+
+        var result = await _service.ShowInputAsync("Enter something:", defaultValue: "default value");
+
+        result.Should().BeNull();
+        _consoleOutput.ToString().Should().Contain("EOF");
+    }
+
+    [Fact]
     public async Task ShowInputAsync_WithValidInput_ShouldReturnInput()
     {
         // Arrange

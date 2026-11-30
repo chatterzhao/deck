@@ -115,13 +115,13 @@ your-project/
         └── python-api-20250120-0920/
 ```
 - templates 目录存放官方模板。您可在 .deck/config.json 中设置您自己的仓库链接（注意：这个目录每次执行 deck start 命令都会从仓库拉取最新模板覆盖，所以你不应在这个目录进行模板配置，否则执行命令就丢失，应该复制到 custom 目录进行配置）。`.deck/templates` 目录在您项目建议添加 .gitignore 忽略
-- custom 目录存放您的自定义模板。您可以在 custom 目录里创建新的模板，也可以复制 templates 目录里的模板来这里修改。`.deck/custom` 目录在您项目建议添加 .gitignore 忽略
-- images 目录存放您基于 templates 或 custom 目录里某个配置构建镜像的配置。为了方便您与镜像或容器进行对照，知道当前镜像或容器的构建配置是什么，除 .env 里的运行时变量可修改外（运行时变量，每次启动容器会读取。建议开发或测试可这样直接修改，标准操作应该是 custom 修改好一个配置，构建后，images 不做任何修改，永远与构建后的镜像或容器能对应上）。假如您自定义的某个配置，当您构建镜像等测试没有问题，可以复制到 templates 目录，然后提交到 github 仓库，之后执行 deck start 将会自动从仓库获取到，这也是您内部团队共用模板的方式。`.deck/images` 目录建议参与 git 跟踪，因为这是最终与您镜像和容器对应对配置。注：如果您仅仅想通过文本与团队进行分享而不是镜像文件，请禁止在容器内部手工修改配置版本，比如 dotnet8 -> dotnet9 等，否则您别人用您的配置拉取的镜像，运行您的项目可能与您的不一致。
+- custom 目录存放您的自定义模板。您可以在 custom 目录里创建新的模板，也可以复制 templates 目录里的模板来这里修改。`.deck/custom` 目录建议参与 git 跟踪，便于团队共享可编辑配置；Deck 生成的 `.gitignore` 不会忽略该目录。
+- images 目录存放您基于 templates 或 custom 目录里某个配置构建镜像的配置。为了方便您与镜像或容器进行对照，知道当前镜像或容器的构建配置是什么，除 .env 里的运行时变量可修改外（运行时变量，每次启动容器会读取。建议开发或测试可这样直接修改，标准操作应该是 custom 修改好一个配置，构建后，images 不做任何修改，永远与构建后的镜像或容器能对应上）。假如您自定义的某个配置，当您构建镜像等测试没有问题，可以复制到 templates 目录，然后提交到 github 仓库，之后执行 deck start 将会自动从仓库获取到，这也是您内部团队共用模板的方式。`.deck/images` 是构建快照，Deck 生成的 `.gitignore` 默认忽略该目录；如需共享快照，可自行调整忽略规则。注：如果您仅仅想通过文本与团队进行分享而不是镜像文件，请禁止在容器内部手工修改配置版本，比如 dotnet8 -> dotnet9 等，否则您别人用您的配置拉取的镜像，运行您的项目可能与您的不一致。
 - config.json 用于存放配置模板的链接。如果您想更换模板为您自己的仓库，您需要修改链接，否则不需要修改
 
 ### 命令价值对照表
 
-下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。`start`、`stop`、`restart`、`logs`、`shell`、`doctor`、`clean`、`images clean`、`ps`、`rm` 均支持 `--engine auto|kiri|podman|docker`，多引擎环境下可显式选择。
+下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；选择 `docker` 时会清除继承的 `DOCKER_CONTEXT`。Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。`start`、`stop`、`restart`、`logs`、`shell`、`doctor`、`clean`、`images clean`、`ps`、`rm` 均支持 `--engine auto|kiri|podman|docker`。显式指定引擎时不会回退到其他引擎，所选引擎不可用时命令返回非零退出码。
 
 | Deck 命令 | 等效引擎命令或组合 | Deck 额外生成 / 负责 | 直接用引擎时 Deck 不知道什么 |
 |---|---|---|---|
@@ -131,22 +131,22 @@ your-project/
 | `deck logs [-f]` | `<engine> logs [-f] <name/id>` | 解析真实容器名，支持项目内选择与实时跟随 | 日志属于哪个 Images 快照 |
 | `deck shell` | `<engine> exec -it <name/id> bash` | 自动选择引擎并解析容器 | 配置与运行容器的映射 |
 | `deck ps` | `<engine> ps -a` | 按当前项目过滤并关联 Images/Custom/Templates | 哪些容器属于当前项目 |
-| `deck rm` | `<engine> rm [-f] <name/id>` | 项目内选择、确认和资源关联检查 | 删除后 `.deck` 配置是否应同步清理 |
+| `deck rm [--remove-image]` | `<engine> rm [-f] <name/id>` | 项目内选择、命名删除前确认、按 Deck 元数据或 Compose 标签过滤容器；关联镜像仅在 `--remove-image` 时删除 | 删除后 `.deck` 配置是否应同步清理 |
 | `deck images list` | 读取 `.deck/images` | 统一展示配置与目录完整性 | 配置是否完整、目录大小与创建时间 |
 | `deck images info` | 读取 `.deck/images` 与文件系统 | 汇总配置、文件系统和目录状态；容器运行状态使用 `deck ps` | 配置快照与目录的完整关系 |
-| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 清理选中镜像、同名容器与配置目录，带生产容器保护和确认 | 哪些资源可以安全一起删除 |
+| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 清理选中镜像、同名容器与配置目录，带生产容器保护、确认和 `--dry-run`/`--config-only` | 哪些资源可以安全一起删除 |
 | `deck clean` | 上述清理命令的组合 | 在 Images/Custom/Templates 间统一选择；Templates 仅提供更新建议 | 用户真正想清理哪一层 |
 | `deck custom list` | 列出 `.deck/custom` | 提供 Deck 配置视图 | 目录是否有完整 Dockerfile/Compose/.env |
 | `deck custom create` | 复制模板 + 修改 `PROJECT_NAME` | 模板筛选、名称校验、防覆盖 | 新配置来自哪个模板 |
 | `deck custom edit` | 无直接等价命令 | 显示配置文件路径；`--open` 使用系统默认程序打开首个现有配置文件 | 配置目录与关键文件是否完整 |
-| `deck custom clean` | 删除 `.deck/custom/<name>` | 二次确认和路径安全校验 | 目录是否位于 Deck 管理边界内 |
+| `deck custom clean [--yes]` | 删除 `.deck/custom/<name>` | 二次确认和路径安全校验；`--yes` 用于明确目标的自动化清理 | 目录是否位于 Deck 管理边界内 |
 | `deck templates list` | 列出 `.deck/templates` | 提供可用模板视图 | 模板来源和可用性 |
 | `deck templates update` | `git clone/pull` 模板仓库 | 按 `.deck/config.json` 同步并覆盖模板 | 远程模板仓库、分支和缓存策略 |
 | `deck templates config` | 读取 `.deck/config.json` | 展示 Deck 模板配置 | 配置来源和合并规则 |
 | `deck templates sync` | 等同 update | 强制从配置的远程仓库同步模板 | 远程模板仓库、分支和缓存策略 |
 | `deck templates clean` | 删除本地模板缓存 | 清理 `.deck/templates`，`--yes` 跳过确认；下次 start/update 自动恢复 | 模板会自动同步覆盖 |
 | `deck doctor` | `<engine> info` + 磁盘/网络/工具检查 | 检查 `.deck`、引擎、Compose、空间和模板仓库 | 当前项目是否具备完整运行条件 |
-| `deck install <kiri\|podman\|docker\|auto>` | Homebrew / WinGet / APT 等安装命令 | 检测系统、选择引擎、安装并初始化 context/machine | 应该安装哪个引擎以及如何接入 Deck |
+| `deck install <kiri\|podman\|docker\|auto>` | Homebrew / WinGet / APT 等安装命令 | 检测系统、选择引擎、安装并初始化 context/machine；区分“已安装”和“引擎已就绪” | 应该安装哪个引擎以及如何接入 Deck |
 | `deck registry test/status/configure` | HTTP 探测 + 项目配置写入 | 实测国内源、更新项目首选源（Kiri 不支持全局镜像配置） | 哪个镜像源当前可用、模板应使用哪个前缀 |
 | `deck --help` / `deck <command> --help` | `<engine> --help` | 查看 Deck 的参数和交互契约 | Deck 特有的配置与生命周期选项 |
 
@@ -210,6 +210,7 @@ $ deck images clean --keep 5 --engine podman
 
 # 选择目录清理时，会检查同名容器、镜像和生产容器保护，
 # 确认后删除容器、镜像与 .deck/images/<名称> 目录。
+# --dry-run 只展示计划；--config-only 只删除配置目录；--keep 必须 >= 0。
 ```
 
 **`deck templates clean` - 清理本地模板缓存：**

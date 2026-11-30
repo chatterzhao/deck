@@ -131,6 +131,50 @@ public class CleanCommandTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_WhenDryRun_ShouldPassDryRunWithoutConfirmation()
+    {
+        const string imageName = "demo-1-20250101-0000-dev";
+        SetupThreeLayerOptions(image: imageName);
+        SetupUserInput("1");
+        _mockResourceCleanup
+            .Setup(service => service.CleanupAsync(It.IsAny<ResourceCleanupRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResourceCleanupResult { IsSuccess = true, ResourceName = imageName });
+
+        var result = await _command.ExecuteAsync(dryRun: true);
+
+        result.Should().BeTrue();
+        _mockInteractiveSelection.Verify(
+            selection => selection.ShowConfirmationAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mockResourceCleanup.Verify(
+            service => service.CleanupAsync(
+                It.Is<ResourceCleanupRequest>(request => request.DryRun && !request.ConfigOnly),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenConfigOnly_ShouldSkipAssociatedResourceCleanup()
+    {
+        const string imageName = "demo-1-20250101-0000-dev";
+        SetupThreeLayerOptions(image: imageName);
+        SetupUserInput("1");
+        SetupConfirmation(true);
+        _mockResourceCleanup
+            .Setup(service => service.CleanupAsync(It.IsAny<ResourceCleanupRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResourceCleanupResult { IsSuccess = true, ResourceName = imageName });
+
+        var result = await _command.ExecuteAsync(configOnly: true);
+
+        result.Should().BeTrue();
+        _mockResourceCleanup.Verify(
+            service => service.CleanupAsync(
+                It.Is<ResourceCleanupRequest>(request => request.ConfigOnly && !request.DryRun),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WhenConfirmationDeclined_ShouldNotDelete()
     {
         // Arrange
@@ -213,7 +257,7 @@ public class CleanCommandTests
         var result = await _command.ExecuteAsync();
 
         // Assert
-        result.Should().BeTrue();
+        result.Should().BeFalse();
         _mockConsoleDisplay.Verify(display => display.ShowError("❌ 无效的序号: 99"), Times.Once);
         _mockResourceCleanup.Verify(
             service => service.CleanupAsync(It.IsAny<ResourceCleanupRequest>(), It.IsAny<CancellationToken>()),
