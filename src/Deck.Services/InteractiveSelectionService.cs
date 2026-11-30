@@ -212,8 +212,15 @@ public class InteractiveSelectionService : IInteractiveSelectionService
         while (!cancellationToken.IsCancellationRequested)
         {
             Console.Write($"{Cyan}❓ {message} {defaultIndicator}: {Reset}");
-            var input = Console.ReadLine()?.Trim().ToLower();
+            var rawInput = Console.ReadLine();
 
+            if (rawInput == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消确认{Reset}");
+                return Task.FromResult(false);
+            }
+
+            var input = rawInput.Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(input))
             {
                 return Task.FromResult(defaultValue);
@@ -255,7 +262,15 @@ public class InteractiveSelectionService : IInteractiveSelectionService
         {
             attemptCount++;
             Console.Write($"{Cyan}📝 {prompt}{defaultIndicator}: {Reset}");
-            var input = Console.ReadLine()?.Trim();
+            var rawInput = Console.ReadLine();
+
+            if (rawInput == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消输入{Reset}");
+                return Task.FromResult<string?>(null);
+            }
+
+            var input = rawInput.Trim();
 
             if (string.IsNullOrEmpty(input) && !string.IsNullOrEmpty(defaultValue))
             {

@@ -13,7 +13,7 @@ public interface IResourceCleanupService
     /// </summary>
     /// <param name="resourceName">资源名称（目录名）</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>容器名称列表，容器引擎不可用时返回空列表</returns>
+    /// <returns>容器名称列表；仅查询失败时返回空列表，执行清理时会将查询失败作为错误报告</returns>
     Task<List<string>> FindRelatedContainersAsync(
         string resourceName,
         CancellationToken cancellationToken = default);
@@ -23,7 +23,7 @@ public interface IResourceCleanupService
     /// </summary>
     /// <param name="resourceName">资源名称（目录名）</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>镜像名称列表，容器引擎不可用时返回空列表</returns>
+    /// <returns>镜像名称列表；仅查询失败时返回空列表，执行清理时会将查询失败作为错误报告</returns>
     Task<List<string>> FindRelatedImagesAsync(
         string resourceName,
         CancellationToken cancellationToken = default);

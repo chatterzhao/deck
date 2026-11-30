@@ -36,11 +36,11 @@ public class CleanCommand
         _logger = _loggingService.GetLogger("Deck.Console.CleanCommand");
     }
 
-    public async Task<bool> ExecuteAsync()
+    public async Task<bool> ExecuteAsync(bool dryRun = false, bool configOnly = false)
     {
         try
         {
-            _logger.LogInformation("Starting clean command execution");
+            _logger.LogInformation("Starting clean command execution (dry-run: {DryRun}, config-only: {ConfigOnly})", dryRun, configOnly);
 
             _consoleDisplay.ShowInfo("🧹 资源清理 - 三层配置选择");
             _consoleDisplay.WriteLine();
@@ -69,10 +69,10 @@ public class CleanCommand
             if (!int.TryParse(input, out var index) || index < 1 || index > items.Count)
             {
                 _consoleDisplay.ShowError($"❌ 无效的序号: {input}");
-                return true;
+                return false;
             }
 
-            return await CleanupItemAsync(items[index - 1]);
+            return await CleanupItemAsync(items[index - 1], dryRun, configOnly);
         }
         catch (Exception ex)
         {
@@ -85,7 +85,7 @@ public class CleanCommand
     /// <summary>
     /// 执行单个资源的清理（必须先通过 y/n 确认）
     /// </summary>
-    private async Task<bool> CleanupItemAsync(CleanupItem item)
+    private async Task<bool> CleanupItemAsync(CleanupItem item, bool dryRun, bool configOnly)
     {
         if (item.Type == UnifiedResourceType.Templates)
         {
@@ -98,11 +98,15 @@ public class CleanCommand
 
         if (item.Type == UnifiedResourceType.Images)
         {
-            _consoleDisplay.ShowWarning("⚠️  你输入类型是镜像，将同时清理 images 下的目录、同名镜像、同名容器，请谨慎操作");
+            _consoleDisplay.ShowWarning(configOnly
+                ? $"⚠️  将仅删除 images 下的配置目录: .deck/images/{item.Name}"
+                : "⚠️  你输入类型是镜像，将同时清理 images 下的目录、同名镜像、同名容器，请谨慎操作");
             request = new ResourceCleanupRequest
             {
                 ResourceType = UnifiedResourceType.Images,
-                ResourceName = item.Name
+                ResourceName = item.Name,
+                ConfigOnly = configOnly,
+                DryRun = dryRun
             };
         }
         else
@@ -113,25 +117,30 @@ public class CleanCommand
                 ResourceType = UnifiedResourceType.Custom,
                 ResourceName = item.Name,
                 RemoveContainers = false,
-                RemoveImages = false
+                RemoveImages = false,
+                ConfigOnly = true,
+                DryRun = dryRun
             };
         }
 
         // 显示该层级的清理警告（来自 CleaningService）
         await DisplayCleaningWarningsAsync(item);
 
-        // 删除前必须得到明确的 y/n 确认（EOF 时 ShowConfirmationAsync 返回默认值 false）
-        var confirmed = await _interactiveSelection.ShowConfirmationAsync(
-            $"确认删除 {item.Name} ？此操作无法撤销",
-            false);
-
-        if (!confirmed)
+        // 试运行不执行删除，无需确认；实际删除前必须得到明确的 y/n 确认。
+        if (!dryRun)
         {
-            _consoleDisplay.ShowInfo("已取消清理操作");
-            return true;
+            var confirmed = await _interactiveSelection.ShowConfirmationAsync(
+                $"确认删除 {item.Name} ？此操作无法撤销",
+                false);
+
+            if (!confirmed)
+            {
+                _consoleDisplay.ShowInfo("已取消清理操作");
+                return true;
+            }
         }
 
-        _consoleDisplay.ShowInfo("🧹 正在清理资源...");
+        _consoleDisplay.ShowInfo(dryRun ? "🔍 正在试运行清理..." : "🧹 正在清理资源...");
         var result = await _resourceCleanupService.CleanupAsync(request);
 
         foreach (var detail in result.Details)
@@ -141,7 +150,10 @@ public class CleanCommand
 
         if (result.IsSuccess)
         {
-            _consoleDisplay.ShowSuccess($"✅ 清理完成: {item.Name} (共删除 {result.RemovedResourceCount} 个资源)");
+            var summary = dryRun
+                ? $"✅ 试运行完成: {item.Name} (共涉及 {result.RemovedResourceCount} 个资源)"
+                : $"✅ 清理完成: {item.Name} (共删除 {result.RemovedResourceCount} 个资源)";
+            _consoleDisplay.ShowSuccess(summary);
         }
         else
         {

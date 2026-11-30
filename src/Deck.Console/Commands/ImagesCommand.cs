@@ -65,11 +65,18 @@ public class ImagesCommand
     /// <summary>
     /// 执行Images智能清理 - 智能清理选择
     /// </summary>
-    public async Task<bool> ExecuteCleanAsync(int keepCount = 5)
+    public async Task<bool> ExecuteCleanAsync(int keepCount = 5, bool dryRun = false, bool configOnly = false)
     {
         try
         {
-            _logger.LogInformation("执行Images智能清理命令, 保留数量: {KeepCount}", keepCount);
+            if (keepCount < 0)
+            {
+                _consoleDisplay.ShowError("--keep 必须大于等于 0");
+                return false;
+            }
+
+            _logger.LogInformation("执行Images智能清理命令, 保留数量: {KeepCount}, 试运行: {DryRun}, 仅配置: {ConfigOnly}",
+                keepCount, dryRun, configOnly);
             _consoleDisplay.ShowInfo($"🧹 正在分析镜像清理策略 (保留: {keepCount} 个)...");
 
             // 获取清理选项
@@ -102,11 +109,14 @@ public class ImagesCommand
                 selectedOption.Parameters["resourceNames"] = new List<string> { targetDirectory };
             }
 
-            // 执行清理（y/n 确认由回调完成，未确认不会删除任何内容）
+            selectedOption.Parameters["dryRun"] = dryRun;
+            selectedOption.Parameters["configOnly"] = configOnly;
+
+            // 执行清理（试运行不确认；实际删除由 y/n 确认回调完成）
             var userCancelled = false;
             var result = await _imagesUnifiedService.ExecuteCleaningAsync(
                 selectedOption,
-                confirmationCallback: async message =>
+                confirmationCallback: dryRun ? null : async message =>
                 {
                     var confirmed = await ConfirmCleaningAsync(message);
                     userCancelled = !confirmed;
@@ -124,6 +134,10 @@ public class ImagesCommand
                 if (result.CleanedCount == 0)
                 {
                     _consoleDisplay.ShowInfo("没有需要清理的资源");
+                }
+                else if (dryRun)
+                {
+                    _consoleDisplay.ShowInfo($"试运行完成: 共涉及 {result.CleanedCount} 个配置目录，未删除任何资源");
                 }
                 else
                 {
@@ -382,8 +396,7 @@ public class ImagesCommand
 
         if (!int.TryParse(input, out var index) || index < 1 || index > images.Count)
         {
-            _consoleDisplay.ShowError($"无效的序号: {input}");
-            return null;
+            throw new ArgumentException($"无效的序号: {input}");
         }
 
         return images[index - 1].Name;

@@ -239,6 +239,63 @@ public class ImagesCommandTests
     }
 
     [Fact]
+    public async Task ExecuteCleanAsync_WithNegativeKeep_ShouldFailBeforeLoadingOptions()
+    {
+        var result = await _imagesCommand.ExecuteCleanAsync(keepCount: -1);
+
+        result.Should().BeFalse();
+        _mockImagesUnifiedService.Verify(
+            service => service.GetCleaningOptionsAsync(It.IsAny<int>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteCleanAsync_WhenDryRun_ShouldPassDryRunAndSkipConfirmation()
+    {
+        var option = new CleaningOption
+        {
+            Id = "images_keep_latest",
+            DisplayName = "Keep latest",
+            Description = "Keep latest",
+            ResourceType = UnifiedResourceType.Images,
+            Strategy = CleaningStrategy.KeepLatestN,
+            WarningLevel = ConfirmationLevel.Medium,
+            EstimatedCount = 1,
+            Parameters = new Dictionary<string, object> { ["keepCount"] = 1 }
+        };
+        _mockImagesUnifiedService.Setup(service => service.GetCleaningOptionsAsync(1)).ReturnsAsync(new List<CleaningOption> { option });
+        _mockInteractiveSelection
+            .Setup(service => service.ShowSingleSelectionAsync(
+                It.IsAny<InteractiveSelector<SelectableOption>>(),
+                It.IsAny<SelectionStyle?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SelectionResult<SelectableOption>
+            {
+                SelectedItems = new List<SelectableOption> { new() { Value = option.Id } }
+            });
+
+        Func<string, Task<bool>>? capturedCallback = null;
+        _mockImagesUnifiedService
+            .Setup(service => service.ExecuteCleaningAsync(
+                It.IsAny<CleaningOption>(),
+                It.IsAny<Func<string, Task<bool>>?>()))
+            .Callback<CleaningOption, Func<string, Task<bool>>?>((cleaningOption, callback) =>
+            {
+                cleaningOption.Parameters["dryRun"].Should().Be(true);
+                capturedCallback = callback;
+            })
+            .ReturnsAsync(new CleaningResult { IsSuccess = true, CleanedCount = 1 });
+
+        var result = await _imagesCommand.ExecuteCleanAsync(keepCount: 1, dryRun: true);
+
+        result.Should().BeTrue();
+        capturedCallback.Should().BeNull();
+        _mockInteractiveSelection.Verify(
+            service => service.ShowConfirmationAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
     public async Task ExecuteCleanAsync_SelectiveOption_ShouldPassSelectedDirectoryToService()
     {
         // Arrange

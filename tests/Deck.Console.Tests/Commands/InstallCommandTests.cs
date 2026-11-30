@@ -40,6 +40,17 @@ public class InstallCommandTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_WhenInstalledEngineIsNotReady_ShouldReturnFalse()
+    {
+        _engineManagement.Setup(x => x.InstallEngineAsync("kiri")).ReturnsAsync(false);
+
+        var result = await _command.ExecuteAsync("kiri", assumeYes: true, nonInteractive: true);
+
+        result.Should().BeFalse();
+        _engineManagement.Verify(x => x.InstallEngineAsync("kiri"), Times.Once);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WhenNonInteractiveWithoutYes_ShouldFailBeforeInstall()
     {
         _policy.SetupGet(x => x.CanPrompt).Returns(false);

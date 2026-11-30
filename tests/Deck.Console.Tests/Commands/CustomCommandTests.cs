@@ -159,6 +159,20 @@ public class CustomCommandTests
     }
 
     [Fact]
+    public async Task ExecuteCleanAsync_WithYes_ShouldDeleteWithoutPrompt()
+    {
+        var config = CreateCustom("my-node", "/project/.deck/custom/my-node");
+        SetupCustom(config);
+        _fileSystem.Setup(x => x.SafeDeleteDirectoryAsync(config.Path, true)).ReturnsAsync(true);
+
+        var result = await _command.ExecuteCleanAsync("my-node", assumeYes: true);
+
+        result.Should().BeTrue();
+        _interactiveSelection.Verify(x => x.ShowConfirmationAsync(
+            It.IsAny<string>(), false, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task ExecuteCleanAsync_WhenCancelled_ShouldNotDeleteConfiguration()
     {
         var config = CreateCustom("my-node", "/project/.deck/custom/my-node");

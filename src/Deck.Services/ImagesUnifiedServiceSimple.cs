@@ -90,6 +90,11 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
 
     public async Task<List<CleaningOption>> GetCleaningOptionsAsync(int keepCount = 3)
     {
+        if (keepCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(keepCount), "保留数量必须大于等于 0");
+        }
+
         _logger.LogDebug("获取三层清理选项，保留数量: {KeepCount}", keepCount);
 
         var options = new List<CleaningOption>();
@@ -175,7 +180,9 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
             var cleanupResult = await _resourceCleanupService.CleanupAsync(new ResourceCleanupRequest
             {
                 ResourceType = cleaningOption.ResourceType,
-                ResourceName = target
+                ResourceName = target,
+                ConfigOnly = GetBooleanParameter(cleaningOption, "configOnly"),
+                DryRun = GetBooleanParameter(cleaningOption, "dryRun")
             });
 
             result.CleanedResources.AddRange(cleanupResult.Details);
@@ -247,6 +254,11 @@ public class ImagesUnifiedServiceSimple : IImagesUnifiedService
             CleaningStrategy.KeepLatestN => ResolveKeepLatestTargets(GetKeepCount(cleaningOption)),
             _ => new List<string>()
         };
+    }
+
+    private static bool GetBooleanParameter(CleaningOption cleaningOption, string key)
+    {
+        return cleaningOption.Parameters.TryGetValue(key, out var value) && value is true;
     }
 
     /// <summary>

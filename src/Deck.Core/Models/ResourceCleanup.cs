@@ -31,6 +31,11 @@ public class ResourceCleanupRequest
     public bool RemoveConfigDirectory { get; set; } = true;
 
     /// <summary>
+    /// 是否仅删除配置目录（不查询或删除容器和镜像）
+    /// </summary>
+    public bool ConfigOnly { get; set; }
+
+    /// <summary>
     /// 是否为试运行（只计算不删除）
     /// </summary>
     public bool DryRun { get; set; }

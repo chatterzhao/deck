@@ -1,4 +1,5 @@
 using Deck.Core.Interfaces;
+using Deck.Core.Models;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -112,6 +113,45 @@ public class StartCommandServiceSimpleTests : IDisposable
             "start nodejs-app-dev",
             It.IsAny<CancellationToken>()), Times.Once);
         _consoleUi.Verify(x => x.ShowInfo("🔨 容器不存在或状态未知，执行构建并启动"), Times.Never);
+    }
+
+    [Fact]
+    public void GenerateUniqueImageName_ShouldIncludeSecondsAndAvoidExistingSnapshots()
+    {
+        var method = typeof(StartCommandServiceSimple).GetMethod(
+            "GenerateUniqueImageName",
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        method.Should().NotBeNull();
+
+        var firstName = (string)method!.Invoke(_service, new object[] { "nodejs-custom", EnvironmentType.Development })!;
+        firstName.Should().MatchRegex(@"^nodejs-custom-\d{8}-\d{6}-dev(?:-\d+)?$");
+
+        Directory.CreateDirectory(Path.Combine(_testDirectory, ".deck", "images", firstName));
+        var secondName = (string)method.Invoke(_service, new object[] { "nodejs-custom", EnvironmentType.Development })!;
+
+        secondName.Should().NotBe(firstName);
+        Directory.Exists(Path.Combine(_testDirectory, ".deck", "images", secondName)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CopyDirectoryAsync_WhenTargetExists_ShouldRefuseOverwrite()
+    {
+        var sourcePath = Path.Combine(_testDirectory, "source");
+        var targetPath = Path.Combine(_testDirectory, "target");
+        Directory.CreateDirectory(sourcePath);
+        Directory.CreateDirectory(targetPath);
+        await File.WriteAllTextAsync(Path.Combine(sourcePath, "state.txt"), "new");
+        await File.WriteAllTextAsync(Path.Combine(targetPath, "state.txt"), "original");
+
+        var method = typeof(StartCommandServiceSimple).GetMethod(
+            "CopyDirectoryAsync",
+            BindingFlags.NonPublic | BindingFlags.Instance);
+        method.Should().NotBeNull();
+
+        var copyTask = (Task)method!.Invoke(_service, new object[] { sourcePath, targetPath })!;
+        Func<Task> act = () => copyTask;
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        (await File.ReadAllTextAsync(Path.Combine(targetPath, "state.txt"))).Should().Be("original");
     }
 
     [Fact]

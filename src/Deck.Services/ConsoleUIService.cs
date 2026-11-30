@@ -64,6 +64,12 @@ public class ConsoleUIService : IConsoleUIService
             Console.Write($"{Cyan}❓ 请选择工作流程 (1-2)：{Reset}");
             var input = Console.ReadLine();
 
+            if (input == null)
+            {
+                ShowWarning("检测到输入已结束（EOF），已选择安全的可编辑配置流程");
+                return TemplateWorkflowType.CreateEditableConfig;
+            }
+
             if (input == "1")
             {
                 return TemplateWorkflowType.CreateEditableConfig;
@@ -84,7 +90,13 @@ public class ConsoleUIService : IConsoleUIService
         while (true)
         {
             Console.Write($"{Cyan}{message} (y/n): {Reset}");
-            var input = Console.ReadLine()?.ToLower();
+            var input = Console.ReadLine()?.Trim().ToLowerInvariant();
+
+            if (input == null)
+            {
+                ShowWarning("检测到输入已结束（EOF），已取消确认");
+                return false;
+            }
 
             if (input == "y" || input == "yes")
             {
@@ -227,6 +239,12 @@ public class ConsoleUIService : IConsoleUIService
         {
             Console.Write($"{Cyan}❓ 请选择环境序号 (1-{maxNumber})：{Reset}");
             var input = Console.ReadLine();
+
+            if (input == null)
+            {
+                ShowWarning("检测到输入已结束（EOF），已取消选择");
+                return null;
+            }
 
             if (int.TryParse(input, out var choice) && choice >= 1 && choice <= maxNumber)
             {

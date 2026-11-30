@@ -226,7 +226,7 @@ public class CustomCommand
         }
     }
 
-    public async Task<bool> ExecuteCleanAsync(string? configName = null)
+    public async Task<bool> ExecuteCleanAsync(string? configName = null, bool assumeYes = false)
     {
         try
         {
@@ -260,7 +260,7 @@ public class CustomCommand
                 return false;
             }
 
-            var confirmed = await _interactiveSelection.ShowConfirmationAsync(
+            var confirmed = assumeYes || await _interactiveSelection.ShowConfirmationAsync(
                 $"确认删除自定义配置 '{config.Name}'？该操作会删除 {config.Path}，且无法撤销。",
                 false);
 
