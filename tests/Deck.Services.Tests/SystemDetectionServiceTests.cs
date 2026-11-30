@@ -2,6 +2,7 @@ using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Services;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 using FluentAssertions;
@@ -14,6 +15,10 @@ namespace Deck.Services.Tests;
 /// </summary>
 public class SystemDetectionServiceTests
 {
+    // 系统探测会执行真实命令与网络探测，整个测试类共享一次结果，避免重复付出探测超时
+    private static readonly Lazy<Task<SystemRequirementsResult>> SharedRequirements =
+        new(() => new SystemDetectionService(NullLogger<SystemDetectionService>.Instance).CheckSystemRequirementsAsync());
+
     private readonly Mock<ILogger<SystemDetectionService>> _mockLogger;
     private readonly SystemDetectionService _systemDetectionService;
 
@@ -98,7 +103,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_ShouldReturnRequirementsResult()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         result.Should().NotBeNull();
@@ -276,7 +281,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_MemoryCheck_ShouldHaveCorrectThreshold()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var memoryCheck = result.Checks.First(c => c.Name == "可用内存");
@@ -287,7 +292,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_DiskCheck_ShouldHaveCorrectThreshold()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var diskCheck = result.Checks.First(c => c.Name == "可用磁盘空间");
@@ -298,7 +303,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_ContainerEngineCheck_ShouldPreferPodman()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var containerCheck = result.Checks.First(c => c.Name == "容器引擎");
@@ -318,7 +323,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_NetworkCheck_ShouldIncludeConnectivityStatus()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var networkCheck = result.Checks.FirstOrDefault(c => c.Name == "网络连接");
@@ -342,7 +347,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_ShouldCheckRequiredTool(string toolName)
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         result.Checks.Should().ContainSingle(c => c.Name == $"必需工具: {toolName}");
@@ -353,7 +358,7 @@ public class SystemDetectionServiceTests
     {
         // 这个测试在网络不可用时才会通过，所以我们模拟检查结果
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var networkCheck = result.Checks.FirstOrDefault(c => c.Name == "网络连接");
