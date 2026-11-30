@@ -86,6 +86,17 @@ public class DirectoryManagementServiceTests : IDisposable
     #region 目录初始化测试
 
     [Fact]
+    public async Task GetThreeLayerOptionsForQueryAsync_WhenDeckMissing_ShouldNotCreateDirectory()
+    {
+        Directory.SetCurrentDirectory(_testDirectory);
+
+        var options = await _service.GetThreeLayerOptionsForQueryAsync();
+
+        Assert.NotNull(options);
+        Assert.False(Directory.Exists(Path.Combine(_testDirectory, ".deck")));
+    }
+
+    [Fact]
     public async Task InitializeDeckDirectoryAsync_ShouldCreateAllDirectories()
     {
         // Arrange

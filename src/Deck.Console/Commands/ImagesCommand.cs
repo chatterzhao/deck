@@ -65,7 +65,12 @@ public class ImagesCommand
     /// <summary>
     /// 执行Images智能清理 - 智能清理选择
     /// </summary>
-    public async Task<bool> ExecuteCleanAsync(int keepCount = 5, bool dryRun = false, bool configOnly = false)
+    public async Task<bool> ExecuteCleanAsync(
+        int keepCount = 5,
+        bool dryRun = false,
+        bool configOnly = false,
+        string? resourceName = null,
+        bool assumeYes = false)
     {
         try
         {
@@ -88,40 +93,68 @@ public class ImagesCommand
                 return true;
             }
 
-            // 显示清理选项供用户选择
-            var selectedOption = await SelectCleaningOptionAsync(cleaningOptions, keepCount);
-            if (selectedOption == null)
+            // 指定名称时跳过交互选择，供桌面端和 CI 使用
+            CleaningOption? selectedOption;
+            if (!string.IsNullOrWhiteSpace(resourceName))
             {
-                _consoleDisplay.ShowInfo("已取消清理操作");
-                return true;
-            }
+                var targetName = resourceName.Trim();
+                var resources = await _imagesUnifiedService.GetUnifiedResourceListAsync();
+                if (resources.Images.All(resource => !string.Equals(resource.Name, targetName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _consoleDisplay.ShowError($"未找到 Images 配置: {targetName}");
+                    return false;
+                }
 
-            // 选择性清理：先按序号选择要清理的镜像配置目录
-            if (selectedOption.Strategy == CleaningStrategy.DeleteSpecific)
+                selectedOption = cleaningOptions.FirstOrDefault(option => option.Strategy == CleaningStrategy.DeleteSpecific);
+                if (selectedOption == null)
+                {
+                    _consoleDisplay.ShowError("当前没有可用的选择性清理策略");
+                    return false;
+                }
+                selectedOption.Parameters["resourceNames"] = new List<string> { targetName };
+            }
+            else
             {
-                var targetDirectory = await SelectImageDirectoryByIndexAsync();
-                if (string.IsNullOrEmpty(targetDirectory))
+                selectedOption = await SelectCleaningOptionAsync(cleaningOptions, keepCount);
+                if (selectedOption == null)
                 {
                     _consoleDisplay.ShowInfo("已取消清理操作");
                     return true;
                 }
 
-                selectedOption.Parameters["resourceNames"] = new List<string> { targetDirectory };
+                if (selectedOption.Strategy == CleaningStrategy.DeleteSpecific)
+                {
+                    var targetDirectory = await SelectImageDirectoryByIndexAsync();
+                    if (string.IsNullOrEmpty(targetDirectory))
+                    {
+                        _consoleDisplay.ShowInfo("已取消清理操作");
+                        return true;
+                    }
+                    selectedOption.Parameters["resourceNames"] = new List<string> { targetDirectory };
+                }
             }
 
             selectedOption.Parameters["dryRun"] = dryRun;
             selectedOption.Parameters["configOnly"] = configOnly;
 
-            // 执行清理（试运行不确认；实际删除由 y/n 确认回调完成）
+            // 执行清理（试运行不确认；明确 --name --yes 可无人值守）
             var userCancelled = false;
+            Func<string, Task<bool>>? confirmationCallback = null;
+            if (!dryRun)
+            {
+                confirmationCallback = assumeYes
+                    ? _ => Task.FromResult(true)
+                    : async message =>
+                    {
+                        var confirmed = await ConfirmCleaningAsync(message);
+                        userCancelled = !confirmed;
+                        return confirmed;
+                    };
+            }
+
             var result = await _imagesUnifiedService.ExecuteCleaningAsync(
                 selectedOption,
-                confirmationCallback: dryRun ? null : async message =>
-                {
-                    var confirmed = await ConfirmCleaningAsync(message);
-                    userCancelled = !confirmed;
-                    return confirmed;
-                });
+                confirmationCallback);
 
             if (userCancelled)
             {

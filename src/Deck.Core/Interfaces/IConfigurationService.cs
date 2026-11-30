@@ -13,6 +13,11 @@ public interface IConfigurationService
     Task<DeckConfig> GetConfigAsync();
 
     /// <summary>
+    /// 获取配置但不创建项目配置文件（用于只读查询）
+    /// </summary>
+    Task<DeckConfig> GetConfigForQueryAsync();
+
+    /// <summary>
     /// 保存配置到文件
     /// </summary>
     Task SaveConfigAsync(DeckConfig config);

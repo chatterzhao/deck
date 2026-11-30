@@ -154,7 +154,7 @@ public class TemplatesCommand
             // Try to load configuration
             try
             {
-                var config = await _configurationService.GetConfigAsync();
+                var config = await _configurationService.GetConfigForQueryAsync();
                 if (config?.RemoteTemplates != null)
                 {
                     // 显示配置来源信息
@@ -248,7 +248,7 @@ public class TemplatesCommand
         try
         {
             // Try to get templates from directory management service
-            var threeLayerOptions = await _directoryManagement.GetThreeLayerOptionsAsync();
+            var threeLayerOptions = await _directoryManagement.GetThreeLayerOptionsForQueryAsync();
             return threeLayerOptions?.Templates ?? new List<ConfigurationOption>();
         }
         catch (Exception ex)

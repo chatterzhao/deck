@@ -32,7 +32,11 @@ public class ConfigurationService : IConfigurationService
         };
     }
 
-    public async Task<DeckConfig> GetConfigAsync()
+    public Task<DeckConfig> GetConfigAsync() => LoadConfigAsync(createIfMissing: true);
+
+    public Task<DeckConfig> GetConfigForQueryAsync() => LoadConfigAsync(createIfMissing: false);
+
+    private async Task<DeckConfig> LoadConfigAsync(bool createIfMissing)
     {
         // 三级合并: 代码默认值 → 用户级配置(~/.deck/config.json) → 项目级配置(./.deck/config.json)
         var defaultConfig = await CreateDefaultConfigAsync();
@@ -62,8 +66,10 @@ public class ConfigurationService : IConfigurationService
         
         if (!File.Exists(configPath))
         {
-            // 项目级配置不存在，保存合并后的配置到项目目录
-            await SaveConfigAsync(mergedConfig);
+            if (createIfMissing)
+            {
+                await SaveConfigAsync(mergedConfig);
+            }
             return mergedConfig;
         }
 

@@ -134,7 +134,7 @@ your-project/
 | `deck rm [--remove-image]` | `<engine> rm [-f] <name/id>` | 项目内选择、命名删除前确认、按 Deck 元数据或 Compose 标签过滤容器；关联镜像仅在 `--remove-image` 时删除 | 删除后 `.deck` 配置是否应同步清理 |
 | `deck images list` | 读取 `.deck/images` | 统一展示配置与目录完整性 | 配置是否完整、目录大小与创建时间 |
 | `deck images info` | 读取 `.deck/images` 与文件系统 | 汇总配置、文件系统和目录状态；容器运行状态使用 `deck ps` | 配置快照与目录的完整关系 |
-| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 清理选中镜像、同名容器与配置目录，带生产容器保护、确认和 `--dry-run`/`--config-only` | 哪些资源可以安全一起删除 |
+| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 清理选中镜像、同名容器与配置目录，带生产容器保护、确认和 `--dry-run`/`--config-only`；`--name --yes` 支持自动化 | 哪些资源可以安全一起删除 |
 | `deck clean` | 上述清理命令的组合 | 在 Images/Custom/Templates 间统一选择；Templates 仅提供更新建议 | 用户真正想清理哪一层 |
 | `deck custom list` | 列出 `.deck/custom` | 提供 Deck 配置视图 | 目录是否有完整 Dockerfile/Compose/.env |
 | `deck custom create` | 复制模板 + 修改 `PROJECT_NAME` | 模板筛选、名称校验、防覆盖 | 新配置来自哪个模板 |

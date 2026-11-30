@@ -8,7 +8,7 @@
 - 显式指定引擎时严格使用该引擎；不可用则返回非零退出码，不静默回退。
 - `docker` 会清除继承的 `DOCKER_CONTEXT`；`kiri` 仅在当前进程设置 `DOCKER_CONTEXT=kiri`。
 - 长操作输出流式日志；破坏性操作默认确认，EOF 视为取消。
-- 查询命令读取 `.deck`；`start` 负责初始化项目结构和默认配置。
+- 查询命令读取 `.deck`；`start` 负责初始化项目结构和默认配置。`ps`、`images list/info`、`templates list/config`、`registry status` 在空目录中不会创建 `.deck`。
 
 ## 命令矩阵
 
@@ -23,7 +23,7 @@
 | `rm` | 容器名、`--force`、`--remove-image`、`--all`、`--engine` | 删除 Deck 归属容器 | 命名删除需确认；`--force` 跳过确认；镜像仅在 `--remove-image` 时删除 |
 | `images list` | 无 | Images/Custom/Templates 概览 | 只读文件系统 |
 | `images info` | 镜像名 | 配置完整性与目录信息 | 只读文件系统 |
-| `images clean` | `--keep`、`--dry-run`、`--config-only`、`--engine` | 清理或预览清理结果 | `--keep >= 0`；引擎查询失败时保留配置；实际删除需确认 |
+| `images clean` | `--keep`、`--name`、`--yes`、`--dry-run`、`--config-only`、`--engine` | 清理或预览清理结果 | `--keep >= 0`；`--name --yes` 支持无人值守；引擎查询失败时保留配置 |
 | `clean` | `--dry-run`、`--config-only`、`--engine` | 清理选中 Images/Custom 配置 | 无效序号返回非零；Templates 仅给更新建议 |
 | `custom list` | 无 | Custom 配置列表 | 只读 |
 | `custom create` | 名称、类型 | 创建 Custom 配置 | 拒绝覆盖与非法名称 |

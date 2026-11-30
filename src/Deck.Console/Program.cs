@@ -653,18 +653,29 @@ static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
     var imagesCleanEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var imagesCleanDryRunOption = new Option<bool>("--dry-run", "仅显示将要清理的资源，不执行删除");
     var imagesCleanConfigOnlyOption = new Option<bool>("--config-only", "仅删除配置目录，不查询或删除容器和镜像");
+    var imagesCleanNameOption = new Option<string?>("--name", "直接清理指定 Images 配置，无需交互选择");
+    var imagesCleanYesOption = new Option<bool>(["--yes", "-y"], "跳过删除确认（必须指定 --name）");
     var cleanCommand = new Command("clean", "清理旧镜像")
     {
         imagesCleanKeepOption,
         imagesCleanEngineOption,
         imagesCleanDryRunOption,
-        imagesCleanConfigOnlyOption
+        imagesCleanConfigOnlyOption,
+        imagesCleanNameOption,
+        imagesCleanYesOption
     };
-    cleanCommand.SetHandler(async (int keepCount, string? engine, bool dryRun, bool configOnly) =>
+    cleanCommand.SetHandler(async (int keepCount, string? engine, bool dryRun, bool configOnly, string? resourceName, bool assumeYes) =>
     {
         if (keepCount < 0)
         {
             services.GetRequiredService<IConsoleDisplay>().ShowError("--keep 必须大于等于 0");
+            Environment.Exit(1);
+            return;
+        }
+
+        if (assumeYes && string.IsNullOrWhiteSpace(resourceName))
+        {
+            services.GetRequiredService<IConsoleDisplay>().ShowError("--yes 必须与 --name 同时使用");
             Environment.Exit(1);
             return;
         }
@@ -683,13 +694,13 @@ static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
         var loggingService = services.GetRequiredService<ILoggingService>();
         
         var command = new ImagesCommand(consoleDisplay, imagesUnifiedService, interactiveSelection, loggingService);
-        var success = await command.ExecuteCleanAsync(keepCount, dryRun, configOnly);
+        var success = await command.ExecuteCleanAsync(keepCount, dryRun, configOnly, resourceName, assumeYes);
         
         if (!success)
         {
             Environment.Exit(1);
         }
-    }, imagesCleanKeepOption, imagesCleanEngineOption, imagesCleanDryRunOption, imagesCleanConfigOnlyOption);
+    }, imagesCleanKeepOption, imagesCleanEngineOption, imagesCleanDryRunOption, imagesCleanConfigOnlyOption, imagesCleanNameOption, imagesCleanYesOption);
     imagesCommand.AddCommand(cleanCommand);
     
     // images info 子命令

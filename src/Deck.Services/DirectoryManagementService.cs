@@ -69,7 +69,11 @@ public class DirectoryManagementService : IDirectoryManagementService
     /// <summary>
     /// 获取三层配置选项 - 对应 deck-shell 的 get_three_layer_options
     /// </summary>
-    public async Task<ThreeLayerOptions> GetThreeLayerOptionsAsync()
+    public Task<ThreeLayerOptions> GetThreeLayerOptionsAsync() => LoadThreeLayerOptionsAsync(initializeIfMissing: true);
+
+    public Task<ThreeLayerOptions> GetThreeLayerOptionsForQueryAsync() => LoadThreeLayerOptionsAsync(initializeIfMissing: false);
+
+    private async Task<ThreeLayerOptions> LoadThreeLayerOptionsAsync(bool initializeIfMissing)
     {
         try
         {
@@ -78,8 +82,8 @@ public class DirectoryManagementService : IDirectoryManagementService
 
             var options = new ThreeLayerOptions();
 
-            // 如果 .deck 目录不存在，先初始化
-            if (!Directory.Exists(deckDir))
+            // 如果 .deck 目录不存在，普通读取可初始化；只读查询不写文件
+            if (initializeIfMissing && !Directory.Exists(deckDir))
             {
                 await InitializeDeckDirectoryAsync(currentPath);
             }
