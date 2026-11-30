@@ -121,7 +121,7 @@ your-project/
 
 ### 命令价值对照表
 
-下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；选择 `docker` 时会清除继承的 `DOCKER_CONTEXT`。Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。`start`、`stop`、`restart`、`logs`、`shell`、`doctor`、`clean`、`images clean`、`ps`、`rm` 均支持 `--engine auto|kiri|podman|docker`。显式指定引擎时不会回退到其他引擎，所选引擎不可用时命令返回非零退出码。
+下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。完整的命令职能、自动化与安全契约见 [命令职能矩阵](docs/command-matrix.md)。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；选择 `docker` 时会清除继承的 `DOCKER_CONTEXT`。Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。`start`、`stop`、`restart`、`logs`、`shell`、`doctor`、`clean`、`images clean`、`ps`、`rm` 均支持 `--engine auto|kiri|podman|docker`。显式指定引擎时不会回退到其他引擎，所选引擎不可用时命令返回非零退出码。
 
 | Deck 命令 | 等效引擎命令或组合 | Deck 额外生成 / 负责 | 直接用引擎时 Deck 不知道什么 |
 |---|---|---|---|
