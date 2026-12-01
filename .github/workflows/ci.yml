@@ -40,3 +40,30 @@ jobs:
 
       - name: Test
         run: dotnet test --configuration Release --no-build --filter "Category!=Integration"
+
+  desktop-frontend:
+    name: Desktop frontend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Test
+        working-directory: desktop
+        run: npm test
+
+      - name: Build
+        working-directory: desktop
+        run: npm run build
