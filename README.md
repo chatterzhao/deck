@@ -363,7 +363,7 @@ Windows 需要 WebView2 Runtime 与 Microsoft C++ Build Tools；macOS/Linux 使�
 
 ```bash
 # 克隆仓库
-git clone https://gitee.com/zhaoquan/deck.git # 或 git clone https://gitee.com/zhaoquan/deck.git
+git clone https://gitee.com/zhaoquan/deck.git # 或 git clone https://github.com/chatterzhao/deck.git
 cd deck
 
 # 安装依赖
