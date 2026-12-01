@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# macOS 三产物大包脚本（脱敏模板）：一次生成官网 DMG、官网 CLI PKG、Mac App Store PKG。
+# 用法：cp 为 scripts/package-macos-all.sh 后：
+#   DECK_MACOS_SIGN=1 ./scripts/package-macos-all.sh --version 1.2.0
+# 只生成产物，不上传、不提交审核。各渠道凭据从 scripts/macos/.env 与本极钥匙串读取。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+ENV_FILE="scripts/macos/.env"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+
+VERSION="${DECK_VERSION:-1.0.0}"
+AOT_FLAG=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version) VERSION="$2"; shift 2 ;;
+    --no-aot) AOT_FLAG="--no-aot"; shift ;;
+    *) echo "未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+
+log() { printf '%s\n' "$*"; }
+die() { printf '❌ %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"; }
+
+need hdiutil
+need ditto
+need python3
+
+log "════ ① CLI PKG（官网）════"
+DECK_KEEP_DIST=1 ./scripts/package.sh --version "$VERSION" $AOT_FLAG
+
+log "════ ② Tauri .app（含 CLI externalBin）════"
+CLI="build/release/macos-arm64/Deck.Console"
+[ -f "$CLI" ] || CLI="build/release/macos-x64/Deck.Console"
+[ -f "$CLI" ] || die "找不到构建出的 Deck CLI"
+./scripts/package-desktop.sh "$CLI" --target app --skip-checks
+
+APP="$(find desktop/src-tauri/target/release/bundle -maxdepth 2 -type d -name '*.app' | head -n 1 || true)"
+[ -n "$APP" ] || die "找不到 Tauri 产出的 .app"
+log "APP=$APP"
+
+log "════ ③ 官网 DMG：先签 app，再制作并签 DMG ════"
+./scripts/macos-sign-app-dmg.sh "$APP"
+
+STAGE="dist/macos/dmg-stage"
+DMG="dist/macos/dmg/deck-v${VERSION}-apple-silicon.dmg"
+rm -rf "$STAGE" "$(dirname "$DMG")"
+mkdir -p "$STAGE" "$(dirname "$DMG")"
+ditto "$APP" "$STAGE/Deck.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "Deck" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+rm -rf "$STAGE"
+./scripts/macos-sign-app-dmg.sh --dmg-only "$DMG"
+
+log "════ ④ Mac App Store PKG ════"
+./scripts/macos-sign-mas.sh "$APP" "$VERSION"
+
+log "✅ 三种产物已生成："
+printf '  %s\n' \
+  "dist/macos/deck-v${VERSION}-apple-silicon.pkg" \
+  "dist/macos/deck-v${VERSION}-intel.pkg" \
+  "$DMG" \
+  "dist/macos/mas/deck-v${VERSION}-mas.pkg"

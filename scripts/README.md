@@ -300,6 +300,32 @@ DECK_MACOS_SIGN=1 DECK_MACOS_INSTALLER_ID="Developer ID Installer: ..." \
 
 `macos-sign-notarize.sh` 使用 Developer ID Application 对二进制签名，提交 zip 给 notarytool 公证，并用 `spctl` 校验结果。zip 不能装订票据，Gatekeeper 对已公证二进制走在线校验。PKG 本身签名需要 **Developer ID Installer** 证书；没有该证书时脚本会明确提示。非交互环境缺少 profile 时立即报错，不等待输入、不编造凭据。
 
+#### 三条 macOS 分发线（大包 + 发布）
+
+入仓的都是 `.example`；请先复制成本地 `.sh` / `.env` / `.entitlements`（已被 git 忽略）。本机已生成好这些文件，`scripts/macos/.env` 里只放标识符，不填密码或 API key。
+
+```bash
+# 一次生成三种产物；只产出，不上传
+DECK_MACOS_SIGN=1 ./scripts/package-macos-all.sh --version 1.2.0
+
+# 产物：
+#   dist/macos/deck-v1.2.0-{intel,apple-silicon}.pkg   官网 CLI PKG
+#   dist/macos/dmg/deck-v1.2.0-apple-silicon.dmg        官网 GUI DMG
+#   dist/macos/mas/deck-v1.2.0-mas.pkg                  Mac App Store PKG
+
+# 发布：默认 dry-run；真正上传要 DECK_RELEASE_CONFIRM=1 且交互式终端
+./scripts/release-macos.sh --version 1.2.0
+DECK_RELEASE_CONFIRM=1 ./scripts/release-macos.sh --version 1.2.0 --execute
+```
+
+对应的底层模板：
+- `macos-sign-app-dmg.sh.example`：Developer ID 签 `.app` / `.dmg`，公证并 stapler 装订。
+- `macos-sign-mas.sh.example`：Apple Distribution 签沙盒 `.app`，`productbuild` 出商店 PKG（不做公证）。
+- `package-desktop.sh` 新增 `--target app|dmg|mas|all` 与 `--skip-checks`；`package.sh` 新增 `DECK_KEEP_DIST=1`，避免串行打包时清掉已有产物。
+- `release-macos.sh.example`：GitHub Release + App Store Connect 上传，默认 dry-run，上传需二次确认；构建 `VALID` 后再 `--submit`。
+
+App Store 目前还没有 Deck 的 App 记录/Bundle ID 配置，`DECK_ASC_APP_ID` 留空时发布脚本会明确报错；`asc` 工具与 API key 目录在本机已就绪，但我不会在没有建立记录前创建应用或提交审核。
+
 ### package.ps1 - Windows 分发包创建
 
 **功能**：创建 Windows MSI 安装包

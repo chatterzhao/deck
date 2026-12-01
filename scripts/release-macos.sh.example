@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# macOS 发布脚本（脱敏模板）：默认只检查并打印计划；真正上传/提交必须显式确认。
+# 用法：cp 为 scripts/release-macos.sh 后：
+#   ./scripts/release-macos.sh --version 1.2.0                 # dry-run
+#   DECK_RELEASE_CONFIRM=1 ./scripts/release-macos.sh --version 1.2.0 --execute
+#   DECK_RELEASE_CONFIRM=1 ./scripts/release-macos.sh --version 1.2.0 --submit   # 构建 VALID 后
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+ENV_FILE="scripts/macos/.env"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+
+VERSION=""
+MODE="dry"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version) VERSION="$2"; shift 2 ;;
+    --execute) MODE="execute"; shift ;;
+    --submit) MODE="submit"; shift ;;
+    *) echo "未知参数: $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$VERSION" ] || { echo "用法: $0 --version <ver> [--execute|--submit]" >&2; exit 2; }
+
+log() { printf '%s\n' "$*"; }
+die() { printf '❌ %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"; }
+
+DMG="dist/macos/dmg/deck-v${VERSION}-apple-silicon.dmg"
+CLI_PKG="dist/macos/deck-v${VERSION}-apple-silicon.pkg"
+MAS_PKG="dist/macos/mas/deck-v${VERSION}-mas.pkg"
+for f in "$DMG" "$CLI_PKG" "$MAS_PKG"; do
+  [ -f "$f" ] || die "缺少产物：${f}（先跑 scripts/package-macos-all.sh --version ${VERSION}）"
+done
+
+log "════ 产物检查 ════"
+pkgutil --check-signature "$CLI_PKG" | tail -n 4 || true
+pkgutil --check-signature "$MAS_PKG" | tail -n 6
+echo
+
+if [[ "$MODE" == "dry" ]]; then
+  log "dry-run：不会上传。计划："
+  log "  1) 上传 $DMG 与 $CLI_PKG 到 GitHub Release v${VERSION}"
+  log "  2) 上传 $MAS_PKG 到 App Store Connect"
+  log "  3) 等构建 VALID 后再用 --submit 附加构建并提交审核"
+  exit 0
+fi
+
+[ "${DECK_RELEASE_CONFIRM:-0}" = "1" ] || die "真正上传需 DECK_RELEASE_CONFIRM=1"
+[ -t 0 ] || die "真正上传必须在交互式终端执行"
+need gh
+need xcrun
+need asc
+
+REPO="${DECK_GITHUB_REPO:-}"
+ASC_APP="${DECK_ASC_APP_ID:-}"
+KEY_ID="${DECK_ASC_API_KEY_ID:-}"
+ISSUER="${DECK_ASC_API_ISSUER:-}"
+
+if [[ "$MODE" == "execute" ]]; then
+  log "════ 上传 GitHub Release ════"
+  [ -n "$REPO" ] || die "请在本机 .env 填 DECK_GITHUB_REPO"
+  gh release upload "v${VERSION}" "$DMG" "$CLI_PKG" --repo "$REPO" --clobber
+
+  log "════ 上传 App Store Connect ════"
+  [ -n "$ASC_APP" ] && [ -n "$KEY_ID" ] && [ -n "$ISSUER" ] || die "请填 DECK_ASC_APP_ID / DECK_ASC_API_KEY_ID / DECK_ASC_API_ISSUER"
+  env -u http_proxy -u https_proxy -u all_proxy xcrun altool --upload-app \
+    -f "$MAS_PKG" -t macos --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+  log "已上传。等构建处理后用 --submit 继续。"
+  exit 0
+fi
+
+log "════ 附加构建并提交审核 ════"
+need python3
+[ -n "$ASC_APP" ] || die "请填 DECK_ASC_APP_ID"
+env -u http_proxy -u https_proxy -u all_proxy asc builds list --app "$ASC_APP" --platform MAC_OS
+log "请在上面找到 VALID 的 BUILD_ID 与可编辑 VERSION_ID，然后执行："
+log "  asc versions attach-build --version-id <ID> --build-id <BUILD_ID>"
+log "  asc builds update --build-id <BUILD_ID> --uses-non-exempt-encryption false"
+log "  asc review submit --app $ASC_APP --version $VERSION --build-id <BUILD_ID> --platform MAC_OS --confirm"

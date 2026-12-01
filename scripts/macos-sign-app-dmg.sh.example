@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# 官网分发的桌面端签名公证（脱敏模板）。
+# 用法：cp 为 scripts/macos-sign-app-dmg.sh 后：
+#   ./scripts/macos-sign-app-dmg.sh <path/to/Deck.app> [path/to/Deck.dmg]
+# 只签名、公证、装订；不上传。公证 profile 复用钥匙串，不在脚本里写 Apple ID。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+ENV_FILE="scripts/macos/.env"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+
+log() { printf '%s\n' "$*"; }
+die() { printf '❌ %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"; }
+
+APP=""
+DMG=""
+if [[ "${1:-}" == "--dmg-only" ]]; then
+    DMG="${2:-}"
+else
+    APP="${1:-}"
+    DMG="${2:-}"
+fi
+[ -n "$APP" ] && [ -d "$APP" ] || [ -n "$DMG" ] || die "用法: $0 <path/to/Deck.app> [path/to/Deck.dmg] 或 $0 --dmg-only <dmg>"
+[ -z "$APP" ] || [ -d "$APP" ] || die "APP 不存在: $APP"
+[ -z "$DMG" ] || [ -f "$DMG" ] || die "DMG 不存在: $DMG"
+
+need codesign
+need ditto
+need security
+need xcrun
+need spctl
+
+NT="$(xcrun -f notarytool 2>/dev/null || true)"
+STAPLER="$(xcrun -f stapler 2>/dev/null || true)"
+[ -x "$NT" ] || die "找不到 notarytool，请安装 Xcode"
+PROFILE="${DECK_NOTARY_PROFILE:-}"
+[ -n "$PROFILE" ] || die "请在本机 scripts/macos/.env 填 DECK_NOTARY_PROFILE"
+
+if ! "$NT" history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
+    die "公证 profile '$PROFILE' 不可用。先在终端跑：DECK_ALLOW_PROFILE_CREATE=1 DECK_NOTARY_PROFILE=$PROFILE ./scripts/macos-sign-notarize.sh --check-profile"
+fi
+
+ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1 || true)"
+[ -n "$ID" ] || die "钥匙串中没有 Developer ID Application 证书"
+log "== 签名身份: $ID =="
+
+notarize_and_staple() {
+    local target="$1" zip="${1%.*}-notarized.zip"
+    rm -f "$zip"
+    ditto -c -k --keepParent "$target" "$zip"
+    local out rc=0
+    out="$("$NT" submit "$zip" --keychain-profile "$PROFILE" --wait 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ] || ! printf '%s' "$out" | grep -q 'status: Accepted'; then
+        printf '%s\n' "$out" | tail -n 20
+        die "公证失败: $target"
+    fi
+    if [ -x "$STAPLER" ]; then "$STAPLER" staple "$target" || log "⚠️  stapler 未装订（在线校验仍有效）"; fi
+    rm -f "$zip"
+}
+
+if [ -n "$APP" ]; then
+    log "== codesign app: $APP =="
+    codesign --remove-signature "$APP" 2>/dev/null || true
+    while IFS= read -r -d '' f; do
+        if file "$f" | grep -q 'Mach-O'; then
+            codesign --force --sign "$ID" --options runtime --timestamp "$f" 2>/dev/null || true
+        fi
+    done < <(find "$APP/Contents" -type f \( -perm -u+x -o -name '*.dylib' \) -print0)
+    codesign --force --sign "$ID" --options runtime --timestamp "$APP"
+    codesign --verify --deep --strict "$APP"
+    notarize_and_staple "$APP"
+fi
+
+if [ -n "$DMG" ]; then
+    log "== codesign dmg: $DMG =="
+    codesign --force --sign "$ID" --options runtime --timestamp "$DMG"
+    notarize_and_staple "$DMG"
+fi
+
+if [ -n "$APP" ]; then
+    spctl -a -vvv -t execute "$APP" 2>&1 | tail -n 4
+fi
+log "✅ 官网桌面端签名公证完成"
