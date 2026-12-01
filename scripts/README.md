@@ -267,25 +267,38 @@ dist/
 
 #### macOS 签名与公证（可选）
 
-默认打包**不签名、不公证**，适用于开发验证；公开分发应启用签名：
+默认打包**不签名、不公证**，适用于开发验证；公开分发应启用签名。
+
+**入仓的是 `macos-sign-notarize.sh.example`，本地生成的 `macos-sign-notarize.sh` 被 `.gitignore` 忽略。** 每个开发者复制示例后在本机填自己的配置，不会把个人 Apple ID 带进仓库；CI 和没有证书的机器照常跑默认打包。
 
 ```bash
-# 1) 首次：在交互式终端建立 notarytool 钥匙串 profile
-#    App 专用密码从 https://account.apple.com 生成，输入时不回显，不写入任何文件
-DECK_ALLOW_PROFILE_CREATE=1 DECK_NOTARY_PROFILE=DeckNotary \
-  ./scripts/macos-sign-notarize.sh /path/to/deck
+# 1) 首次：生成本机脚本（package.sh 在 DECK_MACOS_SIGN=1 时也会自动做这一步）
+cp scripts/macos-sign-notarize.sh.example scripts/macos-sign-notarize.sh
+chmod +x scripts/macos-sign-notarize.sh
 
-# 2) 之后：打包时签名并公证二进制
+# 2) 首次建立 notarytool 钥匙串 profile（只在 profile 不存在时问一次）
+#    脚本会自动打开 https://account.apple.com，并提示去哪里生成、复制哪串密码
+DECK_ALLOW_PROFILE_CREATE=1 DECK_NOTARY_PROFILE=DeckNotary \
+  ./scripts/macos-sign-notarize.sh --check-profile
+
+# 3) 之后：日常打包不再问密码，profile 从钥匙串自动读取
 DECK_MACOS_SIGN=1 ./scripts/package.sh --version 1.2.0
 
-# 3) 若已申请 Developer ID Installer 证书，可同时签名 PKG 并装订票据
+# 4) 若已申请 Developer ID Installer 证书，可同时签名 PKG 并装订票据
 DECK_MACOS_SIGN=1 DECK_MACOS_INSTALLER_ID="Developer ID Installer: ..." \
   ./scripts/package.sh --version 1.2.0
 ```
 
-`macos-sign-notarize.sh` 使用 Developer ID Application 对二进制签名，提交 zip 给 notarytool 公证，并用 `spctl` 校验结果。zip 不能装订票据，Gatekeeper 对已公证二进制走在线校验。PKG 本身签名需要 **Developer ID Installer** 证书；没有该证书时脚本会明确提示，不会静默产出"看起来正常但被 Gatekeeper 拦截"的包。
+**关于 Apple ID / Team ID / App 专用密码**
 
-App 专用密码、p12 口令只用 `read -s` 从终端读取，不进脚本、不进 git、不出现在命令行参数中。自动化环境缺少 profile 时脚本立即报错，不会等待输入。
+- **Apple ID**：属于个人登录凭据，不写进仓库脚本。只在 profile 缺失时由终端交互输入，随后由 notarytool 存进登录钥匙串；以后自动复用。这也是 AirControl “看起来不用填密码”的原因——它本机已有 keychain profile。
+- **Team ID**：本地脚本里的 `TEAM_ID` 可填（非秘密，例如本机填了 `N2566Z4264`）；留空时从 `Developer ID Application` 证书名字的括号里自动读取，换账号也能跟着变。
+- **App 专用密码**：不是 Apple ID 登录密码，也不能自己编。它是苹果在 `account.apple.com` →「登录与安全 / Sign-In and Security」→「App 专用密码 / App-Specific Passwords」→「生成」的一次性 16 位密码（形如 `xxxx-xxxx-xxxx-xxxx`），需要账户已开双重认证。脚本会替你打开网页并说明复制哪一项，粘贴时用 `read -s`，不回显、不进命令行、不写文件。
+- 本机若已有可用 profile（例如 AirControl 的 `AirControlNotary`），在本机生成的 `.sh` 里把 `PROFILE` 改成它，或用 `DECK_NOTARY_PROFILE=AirControlNotary`，即可直接复用、完全不用重新生成密码。
+
+`./scripts/macos-sign-notarize.sh --check-profile` 只检查钥匙串 profile 是否可用，不发公证请求。
+
+`macos-sign-notarize.sh` 使用 Developer ID Application 对二进制签名，提交 zip 给 notarytool 公证，并用 `spctl` 校验结果。zip 不能装订票据，Gatekeeper 对已公证二进制走在线校验。PKG 本身签名需要 **Developer ID Installer** 证书；没有该证书时脚本会明确提示。非交互环境缺少 profile 时立即报错，不等待输入、不编造凭据。
 
 ### package.ps1 - Windows 分发包创建
 

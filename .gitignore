@@ -36,3 +36,8 @@ build/output/
 
 dist/
 build/
+
+# 本地 shell 脚本不入库：入仓的是 xxx.sh.example，
+# 开发者复制成 xxx.sh 后在本机填写账号相关配置。
+*.sh
+!*.sh.example
