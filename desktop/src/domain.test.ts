@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildGitHint,
   buildStatusLabel,
+  buildTemplatePublishHint,
+  tagsOf,
   normalizeSourceName,
   resolveUpstream,
   type Resource,
@@ -14,6 +16,7 @@ function resource(overrides: Partial<Resource> = {}): Resource {
     kind: "image",
     complete: true,
     files: [],
+    tags: [],
     ...overrides,
   };
 }
@@ -47,5 +50,20 @@ describe("deck desktop domain", () => {
   it("builds a git hint instead of pretending a commit button exists", () => {
     expect(buildGitHint("my-node", ".env")).toContain("git add '.deck/custom/my-node/.env'");
     expect(buildGitHint("my-node", ".env")).toContain("git commit -m");
+  });
+
+  it("derives template tags from sidecar or name prefix", () => {
+    expect(tagsOf({ name: "nodejs-default", tags: ["dev", "template"] })).toEqual(["dev", "template"]);
+    expect(tagsOf({ name: "nodejs-default", tags: [] })).toEqual(["nodejs"]);
+  });
+
+  it("builds a publish command with the chosen tag and overwrite mode", () => {
+    const hint = buildTemplatePublishHint("my-node", "/tmp/templates", "my-node", "prod", "overwrite");
+    expect(hint).toContain("覆盖已有模板");
+    expect(hint).toContain("templates/my-node-prod");
+    expect(hint).toContain("git -C '/tmp/templates' push");
+
+    const fresh = buildTemplatePublishHint("my-node", "/tmp/templates", "my-node", "dev", "new");
+    expect(fresh).toContain("新建模板");
   });
 });

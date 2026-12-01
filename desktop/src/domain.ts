@@ -19,6 +19,7 @@ export type Resource = {
   createdAt?: string | null;
   lastStarted?: string | null;
   files: ResourceFile[];
+  tags: string[];
 };
 
 export type Snapshot = {
@@ -82,4 +83,38 @@ export function buildGitHint(name: string, file: string): string {
 /** 不能从 UI 安全执行的操作，统一给出终端提示。 */
 export function buildTemplateOverrideHint(name: string): string {
   return `deck custom create <新配置名> ${name}`;
+}
+
+export type PublishMode = "overwrite" | "new";
+
+/**
+ * 发布配置到模板仓库：Deck CLI 未封装模板发布，且这涉及远程仓库推送，
+ * 因此生成确定的 git 命令供用户核对并在终端执行。
+ */
+export function buildTemplatePublishHint(
+  customName: string,
+  templateRepo: string,
+  targetName: string,
+  tag: string,
+  mode: PublishMode,
+): string {
+  const target = `${targetName}-${tag}`;
+  const action = mode === "overwrite" ? "覆盖已有模板" : "新建模板";
+  const repo = templateRepo.replace(/'/g, "'\\''");
+  const source = `.deck/custom/${customName}`;
+
+  return [
+    `# ${action}: ${customName} -> ${target} (tag: ${tag})`,
+    `cp -R '${source}/.' '${repo}/templates/${target}/'`,
+    `git -C '${repo}' add 'templates/${target}'`,
+    `git -C '${repo}' commit -m '模板: ${target} (来自 ${customName})'`,
+    `git -C '${repo}' push`,
+  ].join("\n");
+}
+
+/** 模板标签优先取 deck-template.json，缺失时按名字前缀推断。 */
+export function tagsOf(resource: { name: string; tags: string[] }): string[] {
+  if (resource.tags.length > 0) return resource.tags;
+  const prefix = resource.name.split("-")[0];
+  return prefix ? [prefix] : [];
 }

@@ -117,7 +117,15 @@ Tauri Rust Core
 - **终端**：底部可隐藏抽屉，支持多标签与容器 Shell；终端提示可直接写入当前标签。
 - **命令输出**：所有长操作显示流式 stdout/stderr 与退出码，失败时保留完整输出。
 
-**按钮映射原则**：CLI 能可靠完成的动作做按钮；只读层不提供编辑控件；CLI 不具备的能力（git 提交、实时状态结构化展示）显示终端命令提示，而不是猜测或伪装成已实现。
+**按钮映射原则**：CLI 能可靠完成的动作做按钮；只读层不提供编辑控件；CLI 不具备的能力（模板发布、实时状态结构化展示）显示终端命令提示，而不是猜测或伪装成已实现。
+
+### 6.1 多项目与版本管理
+
+桌面端可管理多个项目根目录，保存在 `~/.deck/desktop/settings.json` 的 `projects` 中，侧栏可切换。三层的版本边界不同：
+
+- `custom` 属于**项目自身的 git**。Deck 生成的 `.gitignore` 忽略 `templates/` 与 `images/`，只保留 `custom/`。桌面端提供受控的 `git_custom_status` / `git_custom_commit` / `git_push`（固定 argv、路径边界校验），不支持任意命令。修改流程：编辑文件 → 保存 → 查看变更 → 提交 → 推送。
+- `templates` 属于 `config.json.remoteTemplates.repository` 指向的**远程模板仓库**，每次 `start` 覆盖本地。模板可用 `deck-template.json` 声明 `tags`（dev/test/prod/template），发布时选择覆盖同名模板或新建，桌面端生成确定的 git 命令供核对后在终端执行。
+- `images` 是构建快照，不参与版本控制。
 
 ## 7. 安全约束
 

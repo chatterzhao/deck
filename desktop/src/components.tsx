@@ -34,16 +34,19 @@ export function ResourceCard({
   resource,
   expanded,
   onToggle,
+  extraBadges = [],
   children,
 }: {
   resource: Resource;
   expanded: boolean;
   onToggle: () => void;
+  extraBadges?: string[];
   children: ReactNode;
 }) {
   const badges = [
     buildStatusLabel(resource.buildStatus),
     resource.complete ? "配置完整" : "缺少文件",
+    ...extraBadges.map((tag) => `tag: ${tag}`),
   ];
   if (resource.containerName) badges.push(resource.containerName);
 

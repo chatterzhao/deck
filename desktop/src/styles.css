@@ -272,6 +272,37 @@ code { font-family: var(--mono); color: #a8d3ff; }
 .terminal-tabs button.active { background: var(--accent-soft); border-color: #3a5a8c; }
 .terminal-host { flex: 1; min-height: 0; padding: 6px; }
 
+.project-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 60px; }
+.project-list .eyebrow { margin-bottom: 4px; }
+.project-item {
+  text-align: left; background: transparent; border-color: transparent;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.project-item.active { background: var(--accent-soft); border-color: #2b4d7d; color: #bfdbff; }
+.project-add { background: transparent; border-style: dashed; color: var(--muted); }
+
+.cli-row { display: flex; gap: 8px; align-items: flex-end; margin-top: -10px; }
+.cli-row label { flex: 1; color: var(--muted); font-size: 12px; }
+.cli-row input { display: block; width: 100%; margin-top: 4px; }
+
+.version-panel, .publish-panel {
+  margin-top: 14px; padding: 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: #0d1628;
+}
+.version-heading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.version-heading strong { color: var(--accent); }
+.version-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.change-list { list-style: none; margin: 10px 0; padding: 0; max-height: 100px; overflow: auto; }
+.change-list li { font-family: var(--mono); font-size: 12px; color: #ffd59a; padding: 2px 0; }
+.version-actions { display: flex; gap: 8px; }
+.version-actions input { flex: 1; }
+
+.publish-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.publish-grid label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+.publish-grid .wide { grid-column: 1 / -1; }
+.publish-grid input, .publish-grid select { width: 100%; }
+.publish-panel > button { width: 100%; }
+
 @media (max-width: 1000px) {
   .detail-grid { grid-template-columns: 1fr; }
   .terminal-hint { grid-template-columns: 1fr; }
