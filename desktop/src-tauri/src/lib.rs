@@ -45,6 +45,7 @@ struct ResourceInfo {
     path: String,
     kind: String,
     complete: bool,
+    tags: Vec<String>,
     container_name: Option<String>,
     /// images 的上游配置名（来自 .deck-metadata.sourceConfig）
     source_config: Option<String>,
@@ -77,6 +78,11 @@ struct ProjectRootInfo {
 struct DesktopSettings {
     cli_path: Option<String>,
     engine: Option<String>,
+    /// 桌面端管理的项目根目录列表
+    #[serde(default)]
+    projects: Vec<String>,
+    #[serde(default)]
+    active_project: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -136,6 +142,9 @@ pub fn run() {
             inspect_project_root,
             read_config_file,
             write_config_file,
+            git_custom_status,
+            git_custom_commit,
+            git_push,
             run_deck,
             cancel_operation,
             terminal_open,
@@ -317,6 +326,7 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
             path: path.to_string_lossy().to_string(),
             kind: kind.to_string(),
             complete,
+            tags: read_template_tags(&path),
             container_name: metadata.as_ref().and_then(|item| item.container_name.clone()),
             source_config: metadata.as_ref().and_then(|item| item.source_config.clone()),
             build_status: metadata.as_ref().and_then(ImageMetadata::build_status_label),
@@ -327,6 +337,21 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
     }
     resources.sort_by(|left, right| left.name.cmp(&right.name));
     resources
+}
+
+/// 模板标签来自配置目录中的 deck-template.json（模板仓库可版本化该文件）。
+#[derive(Debug, Deserialize)]
+struct TemplateMeta {
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+fn read_template_tags(directory: &Path) -> Vec<String> {
+    fs::read_to_string(directory.join("deck-template.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<TemplateMeta>(&text).ok())
+        .map(|meta| meta.tags)
+        .unwrap_or_default()
 }
 
 fn scan_config_files(directory: &Path) -> Vec<ResourceFile> {
@@ -409,6 +434,56 @@ fn write_config_file(
 
     let path = resolve_config_path(&root, &layer, &name, &file)?;
     fs::write(path, content).map_err(|error| format!("保存文件失败: {error}"))
+}
+
+fn run_git(root: &str, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("无法执行 git: {error}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+
+    if output.status.success() {
+        Ok(stdout)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if stderr.is_empty() { format!("git {} 失败", args.join(" ")) } else { stderr })
+    }
+}
+
+#[tauri::command]
+fn git_custom_status(root: String, name: String) -> Result<Vec<String>, String> {
+    if !is_simple_name(&name) {
+        return Err("配置名不合法".to_string());
+    }
+
+    let relative = format!(".deck/custom/{name}");
+    let output = run_git(&root, &["status", "--porcelain", "--", &relative])?;
+    Ok(output.lines().map(|line| line.to_string()).collect())
+}
+
+#[tauri::command]
+fn git_custom_commit(root: String, name: String, message: String) -> Result<(), String> {
+    if !is_simple_name(&name) {
+        return Err("配置名不合法".to_string());
+    }
+
+    let message = message.trim().to_string();
+    if message.is_empty() {
+        return Err("提交说明不能为空".to_string());
+    }
+
+    let relative = format!(".deck/custom/{name}");
+    run_git(&root, &["add", "--", &relative])?;
+    run_git(&root, &["commit", "-m", &message, "--", &relative])?;
+    Ok(())
+}
+
+#[tauri::command]
+fn git_push(root: String) -> Result<String, String> {
+    run_git(&root, &["push"])
 }
 
 #[tauri::command]
@@ -719,6 +794,37 @@ mod tests {
         let after = inspect_project_root(root.to_string_lossy().to_string()).unwrap();
         assert!(after.has_deck);
         assert!(!inspect_project_root(nested_text).unwrap().has_deck);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn template_tags_are_read_from_sidecar() {
+        let root = std::env::temp_dir().join(format!("deck-tags-test-{}", Uuid::new_v4()));
+        let template = root.join("templates").join("nodejs-deck");
+        fs::create_dir_all(&template).unwrap();
+        fs::write(
+            template.join("deck-template.json"),
+            r#"{"tags":["dev","template"]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(read_template_tags(&template), vec!["dev", "template"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn git_status_lists_custom_config_changes() {
+        let root = std::env::temp_dir().join(format!("deck-git-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        run_git(root.to_string_lossy().as_ref(), &["init", "-q"]).unwrap();
+
+        let custom = root.join(".deck").join("custom").join("demo");
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(custom.join(".env"), "PROJECT_NAME=demo").unwrap();
+
+        let changes = git_custom_status(root.to_string_lossy().to_string(), "demo".into()).unwrap();
+        assert!(changes.iter().any(|line| line.contains(".deck/custom/demo")));
 
         fs::remove_dir_all(root).unwrap();
     }

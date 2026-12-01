@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import TerminalPanel from "./TerminalPanel";
+import VersionPanel from "./VersionPanel";
+import PublishPanel from "./PublishPanel";
 import { FileEditor, FileList, LayerSection, ResourceCard, TerminalHint } from "./components";
 import {
   buildCustomCreateArgs,
@@ -17,13 +19,19 @@ import {
   buildGitHint,
   buildTemplateOverrideHint,
   resolveUpstream,
+  tagsOf,
   type Layer,
   type Resource,
   type Snapshot,
 } from "./domain";
 
 type DeckInfo = { path: string; version: string };
-type DesktopSettings = { cliPath?: string | null; engine?: string | null };
+type DesktopSettings = {
+  cliPath?: string | null;
+  engine?: string | null;
+  projects?: string[];
+  activeProject?: string | null;
+};
 type OutputLine = { id: string; stream: "stdout" | "stderr" | "system"; text: string };
 type OperationMessage =
   | { kind: "stdout"; operationId: string; line: string }
@@ -42,6 +50,9 @@ export default function App() {
   const [projectPathInput, setProjectPathInput] = useState("");
   const [projectError, setProjectError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [projectPaths, setProjectPaths] = useState<string[]>([]);
+  const [commitMessage, setCommitMessage] = useState("");
+  const [changes, setChanges] = useState<string[]>([]);
   const [engine, setEngine] = useState("podman");
   const [lines, setLines] = useState<OutputLine[]>([]);
   const [busy, setBusy] = useState(false);
@@ -77,6 +88,7 @@ export default function App() {
     void invoke<DesktopSettings>("load_settings").then((settings) => {
       if (settings.engine) setEngine(settings.engine);
       if (settings.cliPath) setCliPath(settings.cliPath);
+      if (settings.projects) setProjectPaths(settings.projects);
       void loadDeck(settings.cliPath ?? undefined);
     });
   }, [loadDeck]);
@@ -85,8 +97,20 @@ export default function App() {
     outputRef.current?.scrollTo({ top: outputRef.current.scrollHeight });
   }, [lines]);
 
-  const saveSettings = async (nextEngine = engine, nextCliPath = cliPath) => {
-    await invoke("save_settings", { settings: { engine: nextEngine, cliPath: nextCliPath } });
+  const saveSettings = async (patch: Partial<DesktopSettings> = {}) => {
+    const settings: DesktopSettings = {
+      engine: patch.engine ?? engine,
+      cliPath: patch.cliPath ?? cliPath,
+      projects: patch.projects ?? projectPaths,
+      activeProject: patch.activeProject ?? project?.root ?? null,
+    };
+    await invoke("save_settings", { settings });
+  };
+
+  const rememberProject = async (path: string) => {
+    const next = Array.from(new Set([...projectPaths, path]));
+    setProjectPaths(next);
+    await saveSettings({ projects: next, activeProject: path });
   };
 
   const addTerminal = (label = "Shell", command: string | null = null) => {
@@ -130,6 +154,7 @@ export default function App() {
         const snapshot = await invoke<Snapshot>("scan_project", { root: path });
         setProject(snapshot);
         setNotice(null);
+        void rememberProject(path);
         const id = crypto.randomUUID();
         setTabs([{ id, label: "Shell", cwd: path, command: null }]);
         setActiveTabId(id);
@@ -144,6 +169,7 @@ export default function App() {
 
       setProject({ root: path, templates: [], custom: [], images: [] });
       setNotice("尚未检测到 .deck 配置：请在终端完成 deck start 后点击“刷新”。");
+      void rememberProject(path);
       const id = crypto.randomUUID();
       setTabs([{ id, label: "deck start", cwd: path, command: `${shellQuote(deck?.path ?? "deck")} start\r` }]);
       setActiveTabId(id);
@@ -245,6 +271,37 @@ export default function App() {
     }
   };
 
+  const loadChanges = async (name: string) => {
+    if (!project) return;
+    try {
+      setChanges(await invoke<string[]>("git_custom_status", { root: project.root, name }));
+    } catch (error) {
+      setProjectError(String(error));
+    }
+  };
+
+  const commitChanges = async (name: string) => {
+    if (!project) return;
+    try {
+      await invoke("git_custom_commit", { root: project.root, name, message: commitMessage.trim() });
+      setCommitMessage("");
+      await loadChanges(name);
+      setNotice("已提交到项目 git，可点击“推送到平台”。");
+    } catch (error) {
+      setProjectError(String(error));
+    }
+  };
+
+  const pushChanges = async () => {
+    if (!project) return;
+    try {
+      const output = await invoke<string>("git_push", { root: project.root });
+      setNotice(output ? `推送完成：${output}` : "推送完成。");
+    } catch (error) {
+      setProjectError(String(error));
+    }
+  };
+
   const sendHint = () => {
     if (!hint) return;
     const command = `${hint}\r`;
@@ -295,6 +352,20 @@ export default function App() {
           <button className="nav-item" onClick={() => setTerminalOpen(true)}>终端</button>
           <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>诊断</button>
         </nav>
+        <div className="project-list">
+          <p className="eyebrow">PROJECTS</p>
+          {projectPaths.map((path) => (
+            <button
+              key={path}
+              className={project?.root === path ? "project-item active" : "project-item"}
+              title={path}
+              onClick={() => void loadProject(path)}
+            >
+              {path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}
+            </button>
+          ))}
+          <button className="project-add" onClick={() => void chooseProject()}>+ 添加项目</button>
+        </div>
         <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "未找到 Deck CLI"}</div>
       </aside>
 
@@ -302,7 +373,7 @@ export default function App() {
         <header className="topbar">
           <div><p className="eyebrow">PROJECT</p><h1>{project ? project.root.split(/[\\/]/).pop() : "选择项目"}</h1></div>
           <div className="topbar-actions">
-            <select value={engine} onChange={(event) => { const next = event.target.value; setEngine(next); void saveSettings(next); }}>
+            <select value={engine} onChange={(event) => { const next = event.target.value; setEngine(next); void saveSettings({ engine: next }); }}>
               <option value="podman">Podman</option><option value="docker">Docker</option><option value="kiri">Kiri</option>
             </select>
             <button className="secondary" onClick={() => void refresh()} disabled={!project}>刷新</button>
@@ -316,8 +387,8 @@ export default function App() {
 
         {!project ? (
           <div className="empty-state">
-            <h2>打开一个已初始化 Deck 的项目</h2>
-            <p>请打开项目根目录（通常含 .git）。若尚未初始化 Deck，桌面端会在终端中交互式执行 <code>deck start</code>。</p>
+            <h2>打开需要容器管理的项目</h2>
+            <p>请选择项目根目录然后点打开按钮。比如项目 demo，你的项目路径是 path/to/demo/README.md，你要选 demo 目录。</p>
             <div className="project-form">
               <input value={projectPathInput} onChange={(event) => setProjectPathInput(event.target.value)} placeholder="项目目录绝对路径" />
               <button className="primary" disabled={!projectPathInput.trim()} onClick={() => void loadProject(projectPathInput.trim())}>加载</button>
@@ -329,8 +400,14 @@ export default function App() {
               <div><strong>{project.root}</strong><p>按「运行实例 → 可编辑配置 → 上游模板」的顺序查看。点击条目展开文件与操作。</p></div>
               <div className="intro-actions">
                 <button className="secondary" disabled={busy} onClick={() => void run(buildPsArgs(engine))}>查询容器状态</button>
-                <button className="secondary" onClick={() => void loadDeck(cliPath)}>检测 CLI</button>
               </div>
+            </div>
+            <div className="cli-row">
+              <label>Deck CLI 路径
+                <input value={cliPath} onChange={(event) => setCliPath(event.target.value)} placeholder="自动检测或手动指定" />
+              </label>
+              <button className="secondary" onClick={() => void loadDeck(cliPath)}>检测</button>
+              <button className="secondary" onClick={() => void saveSettings({ cliPath })}>保存</button>
             </div>
 
             <LayerSection
@@ -381,7 +458,7 @@ export default function App() {
             <LayerSection
               eyebrow="EDITABLE · 用户配置"
               title="可编辑配置 Custom"
-              description="你的配置在此编辑并保存。建议纳入 git 跟踪；Deck 未封装提交命令，保存后给出终端命令。"
+              description="你的配置在此编辑并保存，再由项目 git 提交、推送。发布为模板时选择标签与覆盖方式。"
               count={project.custom.length}
             >
               {project.custom.length === 0 ? <p className="muted">尚无自定义配置。可从下方模板派生。</p> : project.custom.map((item) => {
@@ -411,10 +488,25 @@ export default function App() {
                         onSave={() => void saveFile()}
                       />
                     )}
+                    {expandedId === id && (
+                      <VersionPanel
+                        changes={changes}
+                        message={commitMessage}
+                        busy={busy}
+                        onMessageChange={setCommitMessage}
+                        onRefresh={() => void loadChanges(item.name)}
+                        onCommit={() => void commitChanges(item.name)}
+                        onPush={() => void pushChanges()}
+                      />
+                    )}
                   </ResourceCard>
                 );
               })}
             </LayerSection>
+
+            {expandedId?.startsWith("custom:") && (
+              <PublishPanel customName={expandedId.slice("custom:".length)} onHint={setHint} />
+            )}
 
             <LayerSection
               eyebrow="UPSTREAM · 远程模板"
@@ -429,7 +521,7 @@ export default function App() {
               {project.templates.length === 0 ? <p className="muted">未找到模板。可在终端运行 deck templates update。</p> : project.templates.map((item) => {
                 const id = `templates:${item.name}`;
                 return (
-                  <ResourceCard key={id} resource={item} expanded={expandedId === id} onToggle={() => toggleResource(id)}>
+                  <ResourceCard key={id} resource={item} expanded={expandedId === id} onToggle={() => toggleResource(id)} extraBadges={tagsOf(item)}>
                     <div className="detail-grid">
                       <div>
                         <p className="detail-title">模板文件（只读）</p>
