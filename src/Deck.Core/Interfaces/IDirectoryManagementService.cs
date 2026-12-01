@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Deck.Core.Models;
 
 namespace Deck.Core.Interfaces;
@@ -20,6 +19,11 @@ public interface IDirectoryManagementService
     Task<ThreeLayerOptions> GetThreeLayerOptionsAsync();
 
     /// <summary>
+    /// 获取三层配置列表但不初始化 .deck（用于只读查询）
+    /// </summary>
+    Task<ThreeLayerOptions> GetThreeLayerOptionsForQueryAsync();
+
+    /// <summary>
     /// 验证目录结构完整性
     /// </summary>
     Task<DirectoryStructureResult> ValidateDirectoryStructureAsync();
@@ -32,13 +36,11 @@ public interface IDirectoryManagementService
     /// <summary>
     /// 获取镜像元数据
     /// </summary>
-    [RequiresUnreferencedCode("JSON serialization may require types that cannot be statically analyzed")]
     Task<ImageMetadata?> GetImageMetadataAsync(string imageName);
 
     /// <summary>
     /// 更新镜像元数据
     /// </summary>
-    [RequiresUnreferencedCode("JSON serialization may require types that cannot be statically analyzed")]
     Task SaveImageMetadataAsync(ImageMetadata metadata);
 
     /// <summary>

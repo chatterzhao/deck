@@ -1,7 +1,7 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Core.Serialization;
 using Microsoft.Extensions.Logging;
 
 namespace Deck.Services;
@@ -69,7 +69,11 @@ public class DirectoryManagementService : IDirectoryManagementService
     /// <summary>
     /// 获取三层配置选项 - 对应 deck-shell 的 get_three_layer_options
     /// </summary>
-    public async Task<ThreeLayerOptions> GetThreeLayerOptionsAsync()
+    public Task<ThreeLayerOptions> GetThreeLayerOptionsAsync() => LoadThreeLayerOptionsAsync(initializeIfMissing: true);
+
+    public Task<ThreeLayerOptions> GetThreeLayerOptionsForQueryAsync() => LoadThreeLayerOptionsAsync(initializeIfMissing: false);
+
+    private async Task<ThreeLayerOptions> LoadThreeLayerOptionsAsync(bool initializeIfMissing)
     {
         try
         {
@@ -78,8 +82,8 @@ public class DirectoryManagementService : IDirectoryManagementService
 
             var options = new ThreeLayerOptions();
 
-            // 如果 .deck 目录不存在，先初始化
-            if (!Directory.Exists(deckDir))
+            // 如果 .deck 目录不存在，普通读取可初始化；只读查询不写文件
+            if (initializeIfMissing && !Directory.Exists(deckDir))
             {
                 await InitializeDeckDirectoryAsync(currentPath);
             }
@@ -233,7 +237,6 @@ public class DirectoryManagementService : IDirectoryManagementService
     /// <summary>
     /// 获取镜像元数据 - 对应 deck-shell 的镜像元数据读取
     /// </summary>
-    [RequiresUnreferencedCode("JSON serialization may require types that cannot be statically analyzed")]
     public async Task<ImageMetadata?> GetImageMetadataAsync(string imageName)
     {
         try
@@ -249,11 +252,7 @@ public class DirectoryManagementService : IDirectoryManagementService
             }
 
             var jsonContent = await File.ReadAllTextAsync(metadataPath);
-            var options = new JsonSerializerOptions
-            {
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            };
-            var metadata = JsonSerializer.Deserialize<ImageMetadata>(jsonContent, options);
+            var metadata = JsonSerializer.Deserialize(jsonContent, DeckJsonSerializerContext.Default.ImageMetadata);
 
             return metadata;
         }
@@ -267,7 +266,6 @@ public class DirectoryManagementService : IDirectoryManagementService
     /// <summary>
     /// 保存镜像元数据 - 对应 deck-shell 的元数据写入
     /// </summary>
-    [RequiresUnreferencedCode("JSON serialization may require types that cannot be statically analyzed")]
     public async Task SaveImageMetadataAsync(ImageMetadata metadata)
     {
         try
@@ -281,13 +279,7 @@ public class DirectoryManagementService : IDirectoryManagementService
             await _fileSystemService.EnsureDirectoryExistsAsync(imagePath);
 
             // 序列化并保存元数据
-            var options = new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            };
-
-            var jsonContent = JsonSerializer.Serialize(metadata, options);
+            var jsonContent = JsonSerializer.Serialize(metadata, DeckJsonSerializerContext.Default.ImageMetadata);
             await File.WriteAllTextAsync(metadataPath, jsonContent);
 
             _logger.LogDebug("保存镜像元数据: {ImageName}", metadata.ImageName);

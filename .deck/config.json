@@ -4,5 +4,13 @@
     "branch": "main",
     "cacheTtl": "24h",
     "autoUpdate": true
+  },
+  "registry": {
+    "preferredMirror": "docker.m.daocloud.io",
+    "mirrors": [
+      "docker.m.daocloud.io",
+      "docker.1ms.run"
+    ],
+    "autoOptimize": true
   }
 }

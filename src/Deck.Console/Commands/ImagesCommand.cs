@@ -65,38 +65,118 @@ public class ImagesCommand
     /// <summary>
     /// 执行Images智能清理 - 智能清理选择
     /// </summary>
-    public async Task<bool> ExecuteCleanAsync(int keepCount = 5)
+    public async Task<bool> ExecuteCleanAsync(
+        int keepCount = 5,
+        bool dryRun = false,
+        bool configOnly = false,
+        string? resourceName = null,
+        bool assumeYes = false)
     {
         try
         {
-            _logger.LogInformation("执行Images智能清理命令, 保留数量: {KeepCount}", keepCount);
+            if (keepCount < 0)
+            {
+                _consoleDisplay.ShowError("--keep 必须大于等于 0");
+                return false;
+            }
+
+            _logger.LogInformation("执行Images智能清理命令, 保留数量: {KeepCount}, 试运行: {DryRun}, 仅配置: {ConfigOnly}",
+                keepCount, dryRun, configOnly);
             _consoleDisplay.ShowInfo($"🧹 正在分析镜像清理策略 (保留: {keepCount} 个)...");
 
             // 获取清理选项
-            var cleaningOptions = await _imagesUnifiedService.GetCleaningOptionsAsync();
-            
+            var cleaningOptions = await _imagesUnifiedService.GetCleaningOptionsAsync(keepCount);
+
             if (cleaningOptions.Count == 0)
             {
                 _consoleDisplay.ShowInfo("没有需要清理的资源");
                 return true;
             }
 
-            // 显示清理选项供用户选择
-            var selectedOption = await SelectCleaningOptionAsync(cleaningOptions, keepCount);
-            if (selectedOption == null)
+            // 指定名称时跳过交互选择，供桌面端和 CI 使用
+            CleaningOption? selectedOption;
+            if (!string.IsNullOrWhiteSpace(resourceName))
+            {
+                var targetName = resourceName.Trim();
+                var resources = await _imagesUnifiedService.GetUnifiedResourceListAsync();
+                if (resources.Images.All(resource => !string.Equals(resource.Name, targetName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _consoleDisplay.ShowError($"未找到 Images 配置: {targetName}");
+                    return false;
+                }
+
+                selectedOption = cleaningOptions.FirstOrDefault(option => option.Strategy == CleaningStrategy.DeleteSpecific);
+                if (selectedOption == null)
+                {
+                    _consoleDisplay.ShowError("当前没有可用的选择性清理策略");
+                    return false;
+                }
+                selectedOption.Parameters["resourceNames"] = new List<string> { targetName };
+            }
+            else
+            {
+                selectedOption = await SelectCleaningOptionAsync(cleaningOptions, keepCount);
+                if (selectedOption == null)
+                {
+                    _consoleDisplay.ShowInfo("已取消清理操作");
+                    return true;
+                }
+
+                if (selectedOption.Strategy == CleaningStrategy.DeleteSpecific)
+                {
+                    var targetDirectory = await SelectImageDirectoryByIndexAsync();
+                    if (string.IsNullOrEmpty(targetDirectory))
+                    {
+                        _consoleDisplay.ShowInfo("已取消清理操作");
+                        return true;
+                    }
+                    selectedOption.Parameters["resourceNames"] = new List<string> { targetDirectory };
+                }
+            }
+
+            selectedOption.Parameters["dryRun"] = dryRun;
+            selectedOption.Parameters["configOnly"] = configOnly;
+
+            // 执行清理（试运行不确认；明确 --name --yes 可无人值守）
+            var userCancelled = false;
+            Func<string, Task<bool>>? confirmationCallback = null;
+            if (!dryRun)
+            {
+                confirmationCallback = assumeYes
+                    ? _ => Task.FromResult(true)
+                    : async message =>
+                    {
+                        var confirmed = await ConfirmCleaningAsync(message);
+                        userCancelled = !confirmed;
+                        return confirmed;
+                    };
+            }
+
+            var result = await _imagesUnifiedService.ExecuteCleaningAsync(
+                selectedOption,
+                confirmationCallback);
+
+            if (userCancelled)
             {
                 _consoleDisplay.ShowInfo("已取消清理操作");
                 return true;
             }
 
-            // 执行清理
-            var result = await _imagesUnifiedService.ExecuteCleaningAsync(
-                selectedOption,
-                confirmationCallback: ConfirmCleaningAsync);
-
             if (result.IsSuccess)
             {
-                _consoleDisplay.ShowSuccess($"清理完成: 删除了 {result.CleanedCount} 个资源");
+                if (result.CleanedCount == 0)
+                {
+                    _consoleDisplay.ShowInfo("没有需要清理的资源");
+                }
+                else if (dryRun)
+                {
+                    _consoleDisplay.ShowInfo($"试运行完成: 共涉及 {result.CleanedCount} 个配置目录，未删除任何资源");
+                }
+                else
+                {
+                    _consoleDisplay.ShowSuccess($"清理完成: 删除了 {result.CleanedCount} 个资源");
+                }
+
                 if (result.CleanedResources.Any())
                 {
                     _consoleDisplay.ShowInfo("清理详情:");
@@ -314,6 +394,47 @@ public class ImagesCommand
         return options.FirstOrDefault(o => o.Id == selectedId);
     }
 
+    /// <summary>
+    /// 列出 .deck/images/ 下的目录名，让用户输入序号选择要清理的目录
+    /// 输入为空或检测到 EOF 时返回 null（取消清理）
+    /// </summary>
+    private async Task<string?> SelectImageDirectoryByIndexAsync()
+    {
+        var resourceList = await _imagesUnifiedService.GetUnifiedResourceListAsync();
+        var images = resourceList.Images;
+
+        if (!images.Any())
+        {
+            _consoleDisplay.ShowWarning("未找到任何镜像配置目录");
+            return null;
+        }
+
+        _consoleDisplay.ShowSubtitle($"请选择要清理的镜像配置目录 ({images.Count} 个):");
+        _consoleDisplay.ShowSeparator();
+
+        for (var i = 0; i < images.Count; i++)
+        {
+            var image = images[i];
+            var timeInfo = string.IsNullOrEmpty(image.RelativeTime) ? "" : $" ({image.RelativeTime})";
+            _consoleDisplay.ShowInfo($"  {i + 1}. {image.Name}{timeInfo}");
+        }
+
+        _consoleDisplay.ShowSeparator();
+
+        var input = await _interactiveSelection.ReadLineAsync("请输入序号（直接回车取消）");
+        if (string.IsNullOrEmpty(input))
+        {
+            return null;
+        }
+
+        if (!int.TryParse(input, out var index) || index < 1 || index > images.Count)
+        {
+            throw new ArgumentException($"无效的序号: {input}");
+        }
+
+        return images[index - 1].Name;
+    }
+
     private async Task<bool> ConfirmCleaningAsync(string confirmationMessage)
     {
         _consoleDisplay.ShowWarning(confirmationMessage);
@@ -396,7 +517,7 @@ public class ImagesCommand
         _consoleDisplay.ShowInfo("  • deck images list     - 查看三层统一列表");
         _consoleDisplay.ShowInfo("  • deck images info     - 查看镜像详细信息");
         _consoleDisplay.ShowInfo("  • deck images clean    - 智能清理旧镜像");
-        _consoleDisplay.ShowInfo("  • deck config create   - 在 Custom层 创建配置");
+        _consoleDisplay.ShowInfo("  • deck custom create   - 在 Custom 层创建配置");
     }
 
     private static string GetResourceTypeDisplayName(UnifiedResourceType type)

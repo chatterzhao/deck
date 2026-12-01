@@ -13,7 +13,7 @@
 - **WebAssembly** - 浏览器应用支持,根据需要在 .env 配置改为 true，默认false
 
 ### ⚡ 开发特性
-- **.NET 9.0 SDK** - 最新工具链
+- **.NET 10.0 SDK** - 最新 LTS 工具链
 - **热重载** - `dotnet watch` 自动重编译
 - **调试支持** - 内置调试器（端口 9229）
 - **缓存优化** - NuGet 和工具持久化缓存
@@ -23,7 +23,7 @@
 
 ### 版本控制
 ```bash
-DOTNET_VERSION=9.0              # .NET SDK 版本
+DOTNET_VERSION=10.0             # .NET SDK 版本
 AVALONIA_VERSION=11.3.2         # Avalonia 框架版本
 ANDROID_SDK_VERSION=35          # Android SDK 版本
 ANDROID_NDK_VERSION=25.2.9519653 # Android NDK 版本

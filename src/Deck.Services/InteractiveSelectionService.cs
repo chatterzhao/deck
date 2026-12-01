@@ -137,10 +137,19 @@ public class InteractiveSelectionService : IInteractiveSelectionService
             Console.WriteLine($"{Gray}输入搜索关键词或选择序号 (输入 'clear' 清除搜索, 'q' 退出):{Reset}");
             Console.Write($"{Cyan}> {Reset}");
             
-            var input = Console.ReadLine()?.Trim();
-            
+            var input = Console.ReadLine();
+
+            // 输入流已结束（如管道输入耗尽），安全中止而不是无限重试
+            if (input == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消选择{Reset}");
+                return new SelectionResult<T> { IsCancelled = true };
+            }
+
+            input = input.Trim();
+
             if (string.IsNullOrEmpty(input)) continue;
-            
+
             if (input.ToLower() == "q")
             {
                 return new SelectionResult<T> { IsCancelled = true };
@@ -203,8 +212,15 @@ public class InteractiveSelectionService : IInteractiveSelectionService
         while (!cancellationToken.IsCancellationRequested)
         {
             Console.Write($"{Cyan}❓ {message} {defaultIndicator}: {Reset}");
-            var input = Console.ReadLine()?.Trim().ToLower();
+            var rawInput = Console.ReadLine();
 
+            if (rawInput == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消确认{Reset}");
+                return Task.FromResult(false);
+            }
+
+            var input = rawInput.Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(input))
             {
                 return Task.FromResult(defaultValue);
@@ -246,7 +262,15 @@ public class InteractiveSelectionService : IInteractiveSelectionService
         {
             attemptCount++;
             Console.Write($"{Cyan}📝 {prompt}{defaultIndicator}: {Reset}");
-            var input = Console.ReadLine()?.Trim();
+            var rawInput = Console.ReadLine();
+
+            if (rawInput == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消输入{Reset}");
+                return Task.FromResult<string?>(null);
+            }
+
+            var input = rawInput.Trim();
 
             if (string.IsNullOrEmpty(input) && !string.IsNullOrEmpty(defaultValue))
             {
@@ -275,6 +299,29 @@ public class InteractiveSelectionService : IInteractiveSelectionService
         }
         
         return Task.FromResult<string?>(null);
+    }
+
+    /// <summary>
+    /// 读取一行用户输入（用于序号选择等场景）
+    /// </summary>
+    public Task<string?> ReadLineAsync(string prompt, CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromResult<string?>(null);
+        }
+
+        Console.Write($"{Cyan}❓ {prompt}: {Reset}");
+        var input = Console.ReadLine();
+
+        if (input == null)
+        {
+            Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），操作已取消{Reset}");
+            return Task.FromResult<string?>(null);
+        }
+
+        input = input.Trim();
+        return Task.FromResult(string.IsNullOrEmpty(input) ? null : input);
     }
 
     /// <summary>
@@ -333,7 +380,15 @@ public class InteractiveSelectionService : IInteractiveSelectionService
         while (!cancellationToken.IsCancellationRequested)
         {
             Console.Write($"{Cyan}❓ 请选择工作流程 (1-2)：{Reset}");
-            var input = Console.ReadLine()?.Trim();
+            var input = Console.ReadLine();
+
+            // 输入流已结束（如管道输入耗尽），安全中止而不是无限重试
+            if (input == null)
+            {
+                throw new OperationCanceledException("检测到输入已结束（EOF），已中止工作流程选择");
+            }
+
+            input = input.Trim();
 
             if (string.IsNullOrEmpty(input))
             {
@@ -420,7 +475,16 @@ public class InteractiveSelectionService : IInteractiveSelectionService
                 $"❓ 请选择选项序号 (1-{maxNumber}，q 退出)：";
                 
             Console.Write($"{Cyan}{prompt}{Reset}");
-            var input = Console.ReadLine()?.Trim();
+            var input = Console.ReadLine();
+
+            // 输入流已结束（如管道输入耗尽），安全中止而不是无限重试
+            if (input == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消选择{Reset}");
+                return Task.FromResult(-1);
+            }
+
+            input = input.Trim();
 
             if (string.IsNullOrEmpty(input))
             {
@@ -458,7 +522,16 @@ public class InteractiveSelectionService : IInteractiveSelectionService
                 $"❓ 请选择选项序号 (1-{itemCount}，q 退出)：";
                 
             Console.Write($"{Cyan}{prompt}{Reset}");
-            var input = Console.ReadLine()?.Trim();
+            var input = Console.ReadLine();
+
+            // 输入流已结束（如管道输入耗尽），安全中止而不是无限重试
+            if (input == null)
+            {
+                Console.WriteLine($"{Yellow}⚠️ 检测到输入已结束（EOF），已取消选择{Reset}");
+                break;
+            }
+
+            input = input.Trim();
 
             if (string.IsNullOrEmpty(input))
             {

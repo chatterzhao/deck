@@ -11,8 +11,17 @@ public static class ServiceCollectionExtensions
     {
         // 添加HttpClient服务
         services.AddHttpClient();
+        services.AddHttpClient("deck-download", client => client.Timeout = Timeout.InfiniteTimeSpan);
+        services.AddSingleton<IHttpDownloader>(provider => new HttpDownloader(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient("deck-download"),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<HttpDownloader>>()));
+        services.AddSingleton<IPodmanRootfsService, PodmanRootfsService>();
         
         // 添加核心服务
+        services.AddSingleton<IUserInteractionPolicy, UserInteractionPolicy>();
+        services.AddSingleton<IRegistryMirrorService>(provider => new RegistryMirrorService(
+            new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { UseProxy = false }),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<RegistryMirrorService>>()));
         services.AddSingleton<IConfigurationService, ConfigurationService>();
         services.AddSingleton<IConfigurationMerger, ConfigurationMerger>();
         services.AddSingleton<IConfigurationValidator, ConfigurationValidator>();
@@ -37,10 +46,16 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDirectoryManagementService, DirectoryManagementService>();
         services.AddSingleton<ISystemDetectionService, SystemDetectionService>();
         services.AddSingleton<IContainerService, ContainerService>();
+        services.AddSingleton<IProcessRunner, ProcessRunner>();
+        services.AddSingleton<IResourceCleanupService, ResourceCleanupService>();
         
         // 添加新的容器引擎管理服务
         services.AddSingleton<IContainerEngineManagementService, ContainerEngineManagementService>();
         
+        // 容器引擎实现必须注册到 IEnumerable<IContainerEngine>，否则工厂无法解析
+        services.AddSingleton<IContainerEngine, PodmanEngine>();
+        services.AddSingleton<IContainerEngine, DockerEngine>();
+
         // 工厂模式注册
         services.AddSingleton<IContainerEngineFactory, ContainerEngineFactory>();
     }

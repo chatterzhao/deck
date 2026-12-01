@@ -36,7 +36,8 @@ public class ConfigurationMerger : IConfigurationMerger
     {
         var merged = new Core.Models.DeckConfig
         {
-            RemoteTemplates = new Core.Models.RemoteTemplatesConfig()
+            RemoteTemplates = new Core.Models.RemoteTemplatesConfig(),
+            Registry = new Core.Models.RegistryConfig()
         };
 
         // 合并 RemoteTemplates 配置
@@ -96,6 +97,24 @@ public class ConfigurationMerger : IConfigurationMerger
         {
             merged.RemoteTemplates.AutoUpdate = true;
         }
+
+        merged.Registry.PreferredMirror = !string.IsNullOrWhiteSpace(overrideConfig.Registry?.PreferredMirror)
+            ? overrideConfig.Registry.PreferredMirror
+            : baseConfig.Registry?.PreferredMirror ?? "docker.m.daocloud.io";
+
+        var overrideMirrors = overrideConfig.Registry?.Mirrors;
+        merged.Registry.Mirrors = overrideMirrors is { Count: > 0 }
+            ? overrideMirrors.ToList()
+            : baseConfig.Registry?.Mirrors?.ToList() ?? new List<string>
+            {
+                "docker.m.daocloud.io",
+                "docker.xuanyuan.me",
+                "docker.1ms.run"
+            };
+
+        merged.Registry.AutoOptimize = overrideConfig.Registry?.AutoOptimize
+            ?? baseConfig.Registry?.AutoOptimize
+            ?? true;
 
         return merged;
     }

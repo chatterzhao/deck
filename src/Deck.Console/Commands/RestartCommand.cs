@@ -70,7 +70,7 @@ public class RestartCommand : ContainerCommandBase
                 ConsoleDisplay.ShowSuccess($"✅ 环境 '{selectedImageName}' 已成功重启");
                 
                 // 显示教育性的 Podman 命令提示
-                ShowPodmanHint(selectedImageName, "restart");
+                ShowEngineHint(selectedImageName, "restart");
                 
                 logger.LogInformation("Restart command completed successfully for image: {ImageName}", selectedImageName);
                 return true;
@@ -97,6 +97,13 @@ public class RestartCommand : ContainerCommandBase
     {
         try
         {
+            var configuredName = await GetConfiguredContainerNameAsync(imageName);
+            if (!string.IsNullOrWhiteSpace(configuredName) &&
+                await _containerService.GetContainerInfoAsync(configuredName) != null)
+            {
+                return configuredName;
+            }
+
             // 首先尝试使用镜像名称作为容器名称
             var directNameContainer = await _containerService.GetContainerInfoAsync(imageName);
             if (directNameContainer != null)

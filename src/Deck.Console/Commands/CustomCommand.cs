@@ -1,6 +1,7 @@
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 
 namespace Deck.Console.Commands;
 
@@ -82,13 +83,79 @@ public class CustomCommand
 
             _consoleDisplay.ShowInfo("🆕 创建新的自定义配置");
 
-            // For now, show a placeholder message
-            // TODO: Implement full custom creation logic
-            _consoleDisplay.ShowWarning("⚠️  Custom create 功能正在开发中");
-            _consoleDisplay.ShowInfo($"配置名称: {configName ?? "交互式输入"}");
-            _consoleDisplay.ShowInfo($"环境类型: {envType ?? "交互式选择"}");
+            var options = await _directoryManagement.GetThreeLayerOptionsAsync();
+            var templates = options?.Templates.Where(t => t.IsAvailable).ToList() ?? new List<ConfigurationOption>();
+            if (templates.Count == 0)
+            {
+                _consoleDisplay.ShowWarning("暂无可用模板");
+                _consoleDisplay.ShowInfo("💡 请先运行 'deck templates update' 同步模板");
+                return false;
+            }
 
-            await Task.CompletedTask;
+            var templateFilter = envType?.Trim();
+            var candidates = string.IsNullOrEmpty(templateFilter)
+                ? templates
+                : templates.Where(t => t.Name.StartsWith(templateFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (candidates.Count == 0)
+            {
+                _consoleDisplay.ShowWarning($"未找到匹配环境类型 '{templateFilter}' 的模板");
+                _consoleDisplay.ShowInfo($"可用模板: {string.Join(", ", templates.Select(t => t.Name))}");
+                return false;
+            }
+
+            var template = candidates.Count == 1
+                ? candidates[0]
+                : await SelectConfigurationAsync(candidates, "请选择用于创建自定义配置的模板");
+
+            if (template == null)
+            {
+                _consoleDisplay.ShowInfo("已取消创建操作");
+                return true;
+            }
+
+            var suggestedName = _directoryManagement.GenerateUniqueCustomName(template.Name);
+            configName = string.IsNullOrWhiteSpace(configName)
+                ? await _interactiveSelection.ShowInputAsync(
+                    "请输入自定义配置名称",
+                    suggestedName,
+                    IsValidConfigName)
+                : configName.Trim();
+
+            if (string.IsNullOrWhiteSpace(configName))
+            {
+                _consoleDisplay.ShowInfo("已取消创建操作");
+                return true;
+            }
+
+            if (!IsValidConfigName(configName))
+            {
+                _consoleDisplay.ShowError("配置名称只能包含字母、数字、点、下划线和连字符，且不能是 . 或 ..");
+                return false;
+            }
+
+            var customPath = _directoryManagement.GetCustomConfigPath(configName);
+            if (_fileSystem.DirectoryExists(customPath))
+            {
+                _consoleDisplay.ShowError($"自定义配置 '{configName}' 已存在: {customPath}");
+                return false;
+            }
+
+            var created = await _directoryManagement.CreateCustomFromTemplateAsync(
+                template.Name,
+                configName,
+                templateFilter ?? "dev");
+
+            if (!created)
+            {
+                _consoleDisplay.ShowError($"从模板 '{template.Name}' 创建配置失败");
+                return false;
+            }
+
+            _consoleDisplay.ShowSuccess($"✅ 已创建自定义配置: {configName}");
+            _consoleDisplay.ShowInfo($"   模板: {template.Name}");
+            _consoleDisplay.ShowInfo($"   路径: {customPath}");
+            _consoleDisplay.ShowInfo("💡 使用 'deck custom edit " + configName + "' 查看配置，使用 'deck start " + configName + "' 构建启动");
             return true;
         }
         catch (Exception ex)
@@ -99,7 +166,7 @@ public class CustomCommand
         }
     }
 
-    public async Task<bool> ExecuteEditAsync(string? configName)
+    public async Task<bool> ExecuteEditAsync(string? configName, bool open = false)
     {
         try
         {
@@ -107,12 +174,48 @@ public class CustomCommand
 
             _consoleDisplay.ShowInfo("✏️ 编辑自定义配置");
 
-            // For now, show a placeholder message  
-            // TODO: Implement full custom edit logic
-            _consoleDisplay.ShowWarning("⚠️  Custom edit 功能正在开发中");
-            _consoleDisplay.ShowInfo($"配置名称: {configName ?? "交互式选择"}");
+            var customConfigs = await GetCustomConfigurationsAsync();
+            var config = await ResolveCustomConfigurationAsync(customConfigs, configName);
+            if (config == null)
+            {
+                if (!string.IsNullOrWhiteSpace(configName))
+                {
+                    _consoleDisplay.ShowError($"未找到自定义配置: {configName}");
+                    return false;
+                }
 
-            await Task.CompletedTask;
+                _consoleDisplay.ShowInfo("已取消编辑操作");
+                return true;
+            }
+
+            _consoleDisplay.ShowSuccess($"配置目录: {config.Path}");
+            _consoleDisplay.WriteLine();
+
+            var requiredFiles = new[] { ".env", "compose.yaml", "Dockerfile" };
+            foreach (var fileName in requiredFiles)
+            {
+                var filePath = Path.Combine(config.Path, fileName);
+                var exists = _fileSystem.FileExists(filePath);
+                _consoleDisplay.ShowInfo($"  {(exists ? "✅" : "❌")} {filePath}");
+            }
+
+            _consoleDisplay.WriteLine();
+            if (open)
+            {
+                var fileToOpen = requiredFiles
+                    .Select(fileName => Path.Combine(config.Path, fileName))
+                    .FirstOrDefault(_fileSystem.FileExists);
+                if (fileToOpen == null)
+                {
+                    _consoleDisplay.ShowWarning("没有可打开的配置文件（.env、compose.yaml 或 Dockerfile）");
+                    return false;
+                }
+
+                Process.Start(new ProcessStartInfo(fileToOpen) { UseShellExecute = true });
+                _consoleDisplay.ShowInfo($"已使用系统默认程序打开: {fileToOpen}");
+            }
+
+            _consoleDisplay.ShowInfo("💡 修改 .env、compose.yaml 或 Dockerfile 后，使用 'deck start " + config.Name + "' 构建启动");
             return true;
         }
         catch (Exception ex)
@@ -123,7 +226,7 @@ public class CustomCommand
         }
     }
 
-    public async Task<bool> ExecuteCleanAsync()
+    public async Task<bool> ExecuteCleanAsync(string? configName = null, bool assumeYes = false)
     {
         try
         {
@@ -131,26 +234,50 @@ public class CustomCommand
 
             _consoleDisplay.ShowInfo("🧹 自定义配置清理");
 
-            // Get custom configurations
             var customConfigs = await GetCustomConfigurationsAsync();
-
-            if (!customConfigs.Any())
+            if (customConfigs.Count == 0)
             {
-                _consoleDisplay.ShowInfo("📋 暂无用户自定义配置需要清理");
+                _consoleDisplay.ShowInfo("暂无用户自定义配置需要清理");
                 return true;
             }
 
-            // For now, show available configs and placeholder message
-            // TODO: Implement full custom clean logic
-            _consoleDisplay.ShowInfo($"找到 {customConfigs.Count} 个自定义配置:");
-            for (int i = 0; i < customConfigs.Count; i++)
+            var config = await ResolveCustomConfigurationAsync(customConfigs, configName);
+            if (config == null)
             {
-                _consoleDisplay.ShowInfo($"  {i + 1}. {customConfigs[i].Name}");
+                if (!string.IsNullOrWhiteSpace(configName))
+                {
+                    _consoleDisplay.ShowError($"未找到自定义配置: {configName}");
+                    return false;
+                }
+
+                _consoleDisplay.ShowInfo("已取消清理操作");
+                return true;
             }
 
-            _consoleDisplay.ShowWarning("⚠️  Custom clean 功能正在开发中");
-            _consoleDisplay.ShowInfo("💡 当前仅显示配置列表");
+            if (!IsPathInsideCustomRoot(config.Path))
+            {
+                _consoleDisplay.ShowError($"配置路径不在 .deck/custom 目录内，已拒绝删除: {config.Path}");
+                return false;
+            }
 
+            var confirmed = assumeYes || await _interactiveSelection.ShowConfirmationAsync(
+                $"确认删除自定义配置 '{config.Name}'？该操作会删除 {config.Path}，且无法撤销。",
+                false);
+
+            if (!confirmed)
+            {
+                _consoleDisplay.ShowInfo("已取消清理操作");
+                return true;
+            }
+
+            var deleted = await _fileSystem.SafeDeleteDirectoryAsync(config.Path, true);
+            if (!deleted)
+            {
+                _consoleDisplay.ShowError($"删除自定义配置失败: {config.Name}");
+                return false;
+            }
+
+            _consoleDisplay.ShowSuccess($"✅ 已删除自定义配置: {config.Name}");
             return true;
         }
         catch (Exception ex)
@@ -159,6 +286,69 @@ public class CustomCommand
             _consoleDisplay.ShowError($"❌ 清理配置失败: {ex.Message}");
             return false;
         }
+    }
+
+    private async Task<ConfigurationOption?> SelectConfigurationAsync(
+        List<ConfigurationOption> configurations,
+        string prompt)
+    {
+        var selector = new InteractiveSelector<ConfigurationOption>
+        {
+            Prompt = prompt,
+            Items = configurations,
+            AllowMultiple = false,
+            Required = false,
+            EnableSearch = true
+        };
+
+        var result = await _interactiveSelection.ShowSingleSelectionAsync(selector);
+        return result.IsCancelled ? null : result.SelectedItem;
+    }
+
+    private async Task<ConfigurationOption?> ResolveCustomConfigurationAsync(
+        List<ConfigurationOption> configurations,
+        string? configName)
+    {
+        if (!string.IsNullOrWhiteSpace(configName))
+        {
+            return configurations.FirstOrDefault(c =>
+                string.Equals(c.Name, configName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (configurations.Count == 1)
+        {
+            return configurations[0];
+        }
+
+        return await SelectConfigurationAsync(configurations, "请选择一个自定义配置");
+    }
+
+    private static bool IsValidConfigName(string configName)
+    {
+        if (string.IsNullOrWhiteSpace(configName) || configName is "." or "..")
+        {
+            return false;
+        }
+
+        return configName.Length <= 128 &&
+               configName.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_') &&
+               !configName.StartsWith('.');
+    }
+
+    private bool IsPathInsideCustomRoot(string configPath)
+    {
+        var customRoot = Path.GetDirectoryName(Path.GetFullPath(_directoryManagement.GetCustomConfigPath("__root__")));
+        if (string.IsNullOrEmpty(customRoot))
+        {
+            return false;
+        }
+
+        var fullPath = Path.GetFullPath(configPath);
+        var relativePath = Path.GetRelativePath(customRoot, fullPath);
+        return relativePath != "." &&
+               !Path.IsPathRooted(relativePath) &&
+               !string.Equals(relativePath, "..", StringComparison.Ordinal) &&
+               !relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -52,6 +52,15 @@ public class ConsoleDisplayServiceTests : IDisposable
     }
 
     [Fact]
+    [Description("无控制台环境下也应能输出分隔符")]
+    public void ShowSeparator_WithoutConsole_ShouldNotThrow()
+    {
+        Action action = () => _consoleDisplay.ShowSeparator();
+
+        action.Should().NotThrow();
+    }
+
+    [Fact]
     [Description("测试基础文本输出功能")]
     public void WriteLine_ShouldOutputText()
     {

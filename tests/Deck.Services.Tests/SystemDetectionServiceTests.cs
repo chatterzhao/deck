@@ -1,6 +1,8 @@
+using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Services;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 using FluentAssertions;
@@ -13,6 +15,10 @@ namespace Deck.Services.Tests;
 /// </summary>
 public class SystemDetectionServiceTests
 {
+    // 系统探测会执行真实命令与网络探测，整个测试类共享一次结果，避免重复付出探测超时
+    private static readonly Lazy<Task<SystemRequirementsResult>> SharedRequirements =
+        new(() => new SystemDetectionService(NullLogger<SystemDetectionService>.Instance).CheckSystemRequirementsAsync());
+
     private readonly Mock<ILogger<SystemDetectionService>> _mockLogger;
     private readonly SystemDetectionService _systemDetectionService;
 
@@ -37,7 +43,7 @@ public class SystemDetectionServiceTests
         result.AvailableDiskSpaceGb.Should().BeGreaterThan(0);
     }
 
-    [Fact(Skip = "CI 环境可能已安装 Podman/Docker，导致 IsAvailable 与 Type 不一致")]
+    [Fact]
     public async Task DetectContainerEngineAsync_ShouldDetectAvailableEngine()
     {
         // Act
@@ -56,8 +62,6 @@ public class SystemDetectionServiceTests
         }
         else
         {
-            // 如果没有可用的容器引擎，类型应该是 None，并有错误消息
-            result.Type.Should().Be(ContainerEngineType.None);
             result.ErrorMessage.Should().NotBeNullOrEmpty();
         }
     }
@@ -99,7 +103,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_ShouldReturnRequirementsResult()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         result.Should().NotBeNull();
@@ -121,7 +125,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Avalonia 项目标识文件 (.csproj 文件)
@@ -156,7 +160,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Flutter 项目标识文件 (pubspec.yaml 包含 flutter)
@@ -186,7 +190,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Avalonia 项目标识文件 (.csproj 包含 Avalonia 引用)
@@ -221,7 +225,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建普通 .NET 项目标识文件
@@ -277,7 +281,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_MemoryCheck_ShouldHaveCorrectThreshold()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var memoryCheck = result.Checks.First(c => c.Name == "可用内存");
@@ -288,7 +292,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_DiskCheck_ShouldHaveCorrectThreshold()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var diskCheck = result.Checks.First(c => c.Name == "可用磁盘空间");
@@ -299,7 +303,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_ContainerEngineCheck_ShouldPreferPodman()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var containerCheck = result.Checks.First(c => c.Name == "容器引擎");
@@ -319,7 +323,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_NetworkCheck_ShouldIncludeConnectivityStatus()
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var networkCheck = result.Checks.FirstOrDefault(c => c.Name == "网络连接");
@@ -343,7 +347,7 @@ public class SystemDetectionServiceTests
     public async Task CheckSystemRequirementsAsync_ShouldCheckRequiredTool(string toolName)
     {
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         result.Checks.Should().ContainSingle(c => c.Name == $"必需工具: {toolName}");
@@ -354,7 +358,7 @@ public class SystemDetectionServiceTests
     {
         // 这个测试在网络不可用时才会通过，所以我们模拟检查结果
         // Act
-        var result = await _systemDetectionService.CheckSystemRequirementsAsync();
+        var result = await SharedRequirements.Value;
 
         // Assert
         var networkCheck = result.Checks.FirstOrDefault(c => c.Name == "网络连接");
@@ -398,7 +402,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Electron 项目标识文件
@@ -431,7 +435,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建多个项目类型的标识文件 (测试优先级)
@@ -465,7 +469,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 创建 Avalonia + Flutter + .NET 的混合项目 (测试优先级)
@@ -504,7 +508,7 @@ public class SystemDetectionServiceTests
         // Arrange
         var tempDir = Path.GetTempPath() + Guid.NewGuid().ToString();
         Directory.CreateDirectory(tempDir);
-        
+
         try
         {
             // 不创建任何已知的项目标识文件
@@ -521,6 +525,91 @@ public class SystemDetectionServiceTests
         finally
         {
             Directory.Delete(tempDir, true);
+        }
+    }
+}
+
+[CollectionDefinition("SystemDetectionEnginePolicyTests", DisableParallelization = true)]
+public class SystemDetectionEnginePolicyTestsCollection
+{
+}
+
+[Collection("SystemDetectionEnginePolicyTests")]
+public class SystemDetectionEnginePolicyTests : IDisposable
+{
+    private readonly string? _originalDockerContext = Environment.GetEnvironmentVariable("DOCKER_CONTEXT");
+
+    [Fact]
+    public async Task DetectContainerEngineAsync_WithExplicitDocker_ShouldNotFallBackToPodman()
+    {
+        var service = new TestSystemDetectionService(new UserInteractionPolicy { PreferredEngine = "docker" })
+        {
+            DockerResult = new ContainerEngineInfo { Type = ContainerEngineType.Docker, IsAvailable = false },
+            PodmanResult = new ContainerEngineInfo { Type = ContainerEngineType.Podman, IsAvailable = true }
+        };
+        Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "inherited-context");
+
+        var result = await service.DetectContainerEngineAsync();
+
+        result.Type.Should().Be(ContainerEngineType.Docker);
+        result.IsAvailable.Should().BeFalse();
+        service.CheckedCommands.Should().Equal("docker");
+        Environment.GetEnvironmentVariable("DOCKER_CONTEXT").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DetectContainerEngineAsync_WithExplicitKiri_ShouldUseKiriContextAndNotFallBack()
+    {
+        var service = new TestSystemDetectionService(new UserInteractionPolicy { PreferredEngine = "kiri" })
+        {
+            DockerResult = new ContainerEngineInfo { Type = ContainerEngineType.Docker, IsAvailable = false },
+            PodmanResult = new ContainerEngineInfo { Type = ContainerEngineType.Podman, IsAvailable = true }
+        };
+
+        var result = await service.DetectContainerEngineAsync();
+
+        result.Type.Should().Be(ContainerEngineType.Docker);
+        result.IsAvailable.Should().BeFalse();
+        service.CheckedCommands.Should().Equal("docker");
+        Environment.GetEnvironmentVariable("DOCKER_CONTEXT").Should().Be("kiri");
+    }
+
+    [Fact]
+    public async Task DetectContainerEngineAsync_WithExplicitPodman_ShouldNotFallBackToDocker()
+    {
+        var service = new TestSystemDetectionService(new UserInteractionPolicy { PreferredEngine = "podman" })
+        {
+            DockerResult = new ContainerEngineInfo { Type = ContainerEngineType.Docker, IsAvailable = true },
+            PodmanResult = new ContainerEngineInfo { Type = ContainerEngineType.Podman, IsAvailable = false }
+        };
+
+        var result = await service.DetectContainerEngineAsync();
+
+        result.Type.Should().Be(ContainerEngineType.Podman);
+        result.IsAvailable.Should().BeFalse();
+        service.CheckedCommands.Should().Equal("podman");
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("DOCKER_CONTEXT", _originalDockerContext);
+    }
+
+    private sealed class TestSystemDetectionService : SystemDetectionService
+    {
+        public TestSystemDetectionService(IUserInteractionPolicy policy)
+            : base(Mock.Of<ILogger<SystemDetectionService>>(), policy)
+        {
+        }
+
+        public List<string> CheckedCommands { get; } = new();
+        public ContainerEngineInfo DockerResult { get; set; } = new() { Type = ContainerEngineType.Docker };
+        public ContainerEngineInfo PodmanResult { get; set; } = new() { Type = ContainerEngineType.Podman };
+
+        protected override Task<ContainerEngineInfo> CheckContainerEngineAsync(ContainerEngineType type, string command)
+        {
+            CheckedCommands.Add(command);
+            return Task.FromResult(command == "docker" ? DockerResult : PodmanResult);
         }
     }
 }

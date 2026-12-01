@@ -10,6 +10,7 @@ namespace Deck.Core.Serialization;
 /// </summary>
 [JsonSerializable(typeof(DeckConfig))]
 [JsonSerializable(typeof(RemoteTemplatesConfig))]
+[JsonSerializable(typeof(RegistryConfig))]
 [JsonSerializable(typeof(SystemInfo))]
 [JsonSerializable(typeof(ContainerEngineInfo))]
 [JsonSerializable(typeof(ProjectTypeInfo))]

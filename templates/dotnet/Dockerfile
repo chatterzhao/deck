@@ -12,6 +12,9 @@ ARG DOTNET_VERSION_NAME
 FROM localhost/ubuntu${UBUNTU_NAME}:${UBUNTU_VERSION} as dotnet_base
 
 # Define build arguments after FROM instruction to ensure they are in the correct scope
+ARG DOTNET_VERSION
+ARG DOTNET_SDK_VERSION
+ARG DOTNET_MAJOR_VERSION
 ARG DEPENDENCIES
 ARG INSTALL_ANDROID_SUPPORT
 ARG INSTALL_WASM_TOOLS
@@ -27,13 +30,17 @@ ARG INSTALL_DOTNET_SERVE
 # Install curl and other essential dependencies before trying to use them
 # This ensures that critical tools are available even if they're not in the base image
 # Explicitly installing key dependencies to ensure build reliability
-# Add Microsoft package repository and install .NET SDK
-# Use the script-based installation method which works across architectures
+# Install .NET SDK via dotnet-install.sh, which auto-detects the host architecture
+# (amd64 / arm64) and resolves the latest SDK for the requested channel.
+# Set DOTNET_SDK_VERSION (e.g. 10.0.100) to pin an exact SDK instead of the channel.
 RUN apt-get update && apt-get install -y curl wget apt-transport-https software-properties-common && \
-    curl -SL -o dotnet.tar.gz https://builds.dotnet.microsoft.com/dotnet/Sdk/9.0.304/dotnet-sdk-9.0.304-linux-arm64.tar.gz && \
-    mkdir -p /usr/share/dotnet && \
-    tar -zxf dotnet.tar.gz -C /usr/share/dotnet && \
-    rm dotnet.tar.gz && \
+    curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && \
+    if [ -n "$DOTNET_SDK_VERSION" ]; then \
+      bash /tmp/dotnet-install.sh --version "$DOTNET_SDK_VERSION" --install-dir /usr/share/dotnet --no-path; \
+    else \
+      bash /tmp/dotnet-install.sh --channel "$DOTNET_VERSION" --install-dir /usr/share/dotnet --no-path; \
+    fi && \
+    rm /tmp/dotnet-install.sh && \
     ln -sf /usr/share/dotnet/dotnet /usr/bin/dotnet && \
     rm -rf /var/lib/apt/lists/*
 
@@ -106,10 +113,10 @@ RUN SCRIPT_NAME="dotnet${DOTNET_VERSION_NAME}" && \
     echo 'echo "  dotnet publish -r osx-x64     - Build for macOS Intel"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'echo "  dotnet publish -r osx-arm64   - Build for macOS Apple Silicon"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'if /usr/share/dotnet/dotnet workload list 2>/dev/null | grep -q "android"; then' >> /usr/local/bin/${SCRIPT_NAME} && \
-    echo '  echo "  dotnet publish -f net9.0-android  - Build for Android"' >> /usr/local/bin/${SCRIPT_NAME} && \
+    echo '  echo "  dotnet publish -f net'"${DOTNET_MAJOR_VERSION}"'.0-android  - Build for Android"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'fi' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'if /usr/share/dotnet/dotnet workload list 2>/dev/null | grep -q "wasm-tools"; then' >> /usr/local/bin/${SCRIPT_NAME} && \
-    echo '  echo "  dotnet publish -f net9.0-browser  - Build for Browser/WASM"' >> /usr/local/bin/${SCRIPT_NAME} && \
+    echo '  echo "  dotnet publish -f net'"${DOTNET_MAJOR_VERSION}"'.0-browser  - Build for Browser/WASM"' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo '  if command -v dotnet-serve > /dev/null 2>&1; then echo "  dotnet serve                      - Serve web app locally"; fi' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo 'fi' >> /usr/local/bin/${SCRIPT_NAME} && \
     echo "" >> /usr/local/bin/${SCRIPT_NAME} && \
@@ -123,4 +130,6 @@ RUN SCRIPT_NAME="dotnet${DOTNET_VERSION_NAME}" && \
 WORKDIR /workspace
 EXPOSE 5000 9229
 
-CMD ["/usr/local/bin/dotnet90"]
+# Expose the version name so the entrypoint resolves at runtime
+ENV DOTNET_VERSION_NAME=${DOTNET_VERSION_NAME}
+CMD /usr/local/bin/dotnet${DOTNET_VERSION_NAME}

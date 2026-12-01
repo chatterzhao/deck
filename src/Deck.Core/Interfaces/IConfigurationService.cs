@@ -13,6 +13,11 @@ public interface IConfigurationService
     Task<DeckConfig> GetConfigAsync();
 
     /// <summary>
+    /// 获取配置但不创建项目配置文件（用于只读查询）
+    /// </summary>
+    Task<DeckConfig> GetConfigForQueryAsync();
+
+    /// <summary>
     /// 保存配置到文件
     /// </summary>
     Task SaveConfigAsync(DeckConfig config);
@@ -36,6 +41,26 @@ public interface IConfigurationService
     /// 检查配置文件是否存在
     /// </summary>
     bool ConfigExists();
+
+    /// <summary>
+    /// 获取用户级配置文件路径 (~/.deck/config.json)
+    /// </summary>
+    string GetUserConfigFilePath();
+
+    /// <summary>
+    /// 获取用户级配置，如果不存在则返回 null（不自动创建）
+    /// </summary>
+    Task<DeckConfig?> GetUserConfigAsync();
+
+    /// <summary>
+    /// 保存配置到用户级目录 (~/.deck/config.json)
+    /// </summary>
+    Task SaveUserConfigAsync(DeckConfig config);
+
+    /// <summary>
+    /// 检查用户级配置文件是否存在
+    /// </summary>
+    bool UserConfigExists();
 }
 
 /// <summary>

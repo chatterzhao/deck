@@ -5,7 +5,7 @@
 ## 功能特性
 
 - 基于 Ubuntu 22.04
-- .NET SDK 9.0
+- .NET SDK 10.0（LTS）
 - 支持多平台（Linux、Windows、macOS、Android、WebAssembly）
 - 常用 .NET 工具（dotnet-watch、dotnet-format 等）
 - 可配置的工作负载（Android、WebAssembly 等）
@@ -23,8 +23,9 @@ deck start dotnet
 您可以通过修改 [.env](/templates/dotnet/.env) 文件来自定义环境：
 
 - `UBUNTU_NAME`：Ubuntu 版本的简化标识符（如 2204），用于基础镜像名称
-- `DOTNET_VERSION`：要安装的 .NET 版本（如 9.0）
-- `DOTNET_VERSION_NAME`：.NET 版本的简化标识符（如 90），用于镜像标签等场景
+- `DOTNET_VERSION`：要安装的 .NET 版本（如 10.0）
+- `DOTNET_VERSION_NAME`：.NET 版本的简化标识符（如 100），用于镜像标签等场景
+- `DOTNET_SDK_VERSION`：可选，固定具体 SDK 版本（如 10.0.100），留空则安装该版本通道的最新 SDK
 - `INSTALL_ANDROID_SUPPORT`：启用 Android 开发支持（默认：false）
 - `INSTALL_WASM_TOOLS`：启用 WebAssembly 工具（默认：true）
 - `INSTALL_WASM_EXPERIMENTAL`：启用 WebAssembly 实验性功能（默认：false）
@@ -68,6 +69,6 @@ deck start dotnet
 ## 镜像命名规范
 
 生成的镜像将遵循以下命名规范：
-> 如果冒号右侧没有内容，则默认添加 `latest`，如 `localhost/dotnet90:latest`
+> 如果冒号右侧没有内容，则默认添加 `latest`，如 `localhost/dotnet100:latest`
 - 镜像名称：`localhost/dotnet${DOTNET_VERSION_NAME}:${DOTNET_VERSION}`
-- 例如：`localhost/dotnet90:9.0`
+- 例如：`localhost/dotnet100:10.0`

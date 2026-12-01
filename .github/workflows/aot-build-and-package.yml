@@ -15,7 +15,7 @@ permissions:
   deployments: write
 
 env:
-  DOTNET_SDK_VERSION: 9.0.x
+  DOTNET_SDK_VERSION: 10.0.x
   PROJECT_PATH: src/Deck.Console/Deck.Console.csproj
   BUILD_DIR: build/release
   DIST_DIR: dist

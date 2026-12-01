@@ -130,34 +130,43 @@ public abstract class ContainerCommandBase : IContainerCommand
         }
     }
 
-    /// <summary>
-    /// 显示Podman命令提示
-    /// </summary>
-    protected void ShowPodmanHint(string imageName, string operation, string? additionalCommand = null)
+    protected async Task<string?> GetConfiguredContainerNameAsync(string imageName)
     {
-        ConsoleDisplay.ShowInfo("💡 等效的 Podman 命令：");
-        
+        var image = await DirectoryManagement.GetImageByNameAsync(imageName);
+        return image?.Metadata?.ContainerName;
+    }
+
+    /// <summary>
+    /// 显示容器引擎命令提示
+    /// </summary>
+    protected void ShowEngineHint(string imageName, string operation, string? additionalCommand = null)
+    {
+        ConsoleDisplay.ShowInfo("💡 等效容器命令（按所用引擎选择）：");
+
         var commands = new List<string>();
-        
+
         switch (operation.ToLower())
         {
             case "stop":
-                commands.Add($"podman-compose -f ~/.deck/images/{imageName}/compose.yaml down");
+                commands.Add($"docker compose -f .deck/images/{imageName}/compose.yaml down");
+                commands.Add($"podman-compose -f .deck/images/{imageName}/compose.yaml down");
                 break;
             case "restart":
-                commands.Add($"podman-compose -f ~/.deck/images/{imageName}/compose.yaml restart");
+                commands.Add($"docker compose -f .deck/images/{imageName}/compose.yaml restart");
+                commands.Add($"podman-compose -f .deck/images/{imageName}/compose.yaml restart");
                 break;
             case "logs":
-                commands.Add($"podman-compose -f ~/.deck/images/{imageName}/compose.yaml logs");
+                commands.Add($"docker compose -f .deck/images/{imageName}/compose.yaml logs");
+                commands.Add($"podman-compose -f .deck/images/{imageName}/compose.yaml logs");
                 if (!string.IsNullOrEmpty(additionalCommand))
                 {
-                    commands.Add($"podman-compose -f ~/.deck/images/{imageName}/compose.yaml logs -f");
+                    commands.Add($"docker compose -f .deck/images/{imageName}/compose.yaml logs -f");
+                    commands.Add($"podman-compose -f .deck/images/{imageName}/compose.yaml logs -f");
                 }
                 break;
             case "shell":
-                commands.Add($"podman-compose -f ~/.deck/images/{imageName}/compose.yaml exec <service-name> bash");
-                commands.Add($"# 或直接使用容器名:");
-                commands.Add($"podman exec -it {imageName}-dev bash");
+                commands.Add($"docker compose -f .deck/images/{imageName}/compose.yaml exec <service-name> bash");
+                commands.Add($"podman-compose -f .deck/images/{imageName}/compose.yaml exec <service-name> bash");
                 break;
         }
 

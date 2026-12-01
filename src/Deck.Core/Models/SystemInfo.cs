@@ -33,7 +33,7 @@ public class SystemInfo
     /// <summary>
     /// 可用磁盘空间 (GB)
     /// </summary>
-    public long AvailableDiskSpaceGb { get; set; }
+    public double AvailableDiskSpaceGb { get; set; }
 }
 
 /// <summary>
@@ -72,6 +72,11 @@ public class ContainerEngineInfo
     /// 引擎版本
     /// </summary>
     public string Version { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Docker context 名称（如 kiri）；未指定时为 null
+    /// </summary>
+    public string? Context { get; set; }
 
     /// <summary>
     /// 是否可用

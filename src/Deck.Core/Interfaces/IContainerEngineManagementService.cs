@@ -19,6 +19,8 @@ public interface IContainerEngineManagementService
     /// </summary>
     /// <returns>是否安装成功</returns>
     Task<bool> InstallContainerEngineAsync();
+
+    Task<bool> InstallEngineAsync(string engine);
     
     /// <summary>
     /// 检查是否需要重新安装Podman（例如从brew安装的情况）

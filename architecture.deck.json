@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Deck 职责与容器运行时架构",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1320, 700]
+  },
+  "components": [
+    {
+      "id": "developer",
+      "type": "external",
+      "label": "开发者与业务项目",
+      "sublabel": "源码、端口、运行环境",
+      "pos": [40, 282],
+      "size": [160, 84]
+    },
+    {
+      "id": "deck",
+      "type": "backend",
+      "label": "Deck CLI",
+      "sublabel": "环境编排与生命周期管理",
+      "pos": [300, 264],
+      "size": [200, 120]
+    },
+    {
+      "id": "templates",
+      "type": "database",
+      "label": "templates",
+      "sublabel": "远程官方模板",
+      "pos": [250, 500],
+      "size": [170, 76]
+    },
+    {
+      "id": "custom",
+      "type": "database",
+      "label": "custom",
+      "sublabel": "用户可编辑配置",
+      "pos": [455, 500],
+      "size": [170, 76]
+    },
+    {
+      "id": "images",
+      "type": "database",
+      "label": "images",
+      "sublabel": "可追溯构建快照",
+      "pos": [660, 500],
+      "size": [170, 76]
+    },
+    {
+      "id": "podman",
+      "type": "external",
+      "label": "Podman",
+      "sublabel": "容器引擎 + Compose provider",
+      "pos": [900, 112],
+      "size": [180, 80]
+    },
+    {
+      "id": "docker",
+      "type": "external",
+      "label": "Docker",
+      "sublabel": "容器引擎 + Compose",
+      "brand": "docker",
+      "pos": [900, 282],
+      "size": [180, 80]
+    },
+    {
+      "id": "kiri",
+      "type": "external",
+      "label": "Kiri",
+      "sublabel": "轻量 Docker 兼容引擎",
+      "pos": [900, 452],
+      "size": [180, 80]
+    },
+    {
+      "id": "runtime",
+      "type": "backend",
+      "label": "开发 / 生产容器",
+      "sublabel": "业务实际运行环境",
+      "pos": [1150, 282],
+      "size": [150, 84]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Deck 负责：配置、编排、构建启动与清理",
+      "wraps": ["deck", "templates", "custom", "images"],
+      "pad": 34
+    },
+    {
+      "kind": "region",
+      "label": "Deck 调用，但不负责实现：容器运行时",
+      "wraps": ["podman", "docker", "kiri"],
+      "pad": 34
+    }
+  ],
+  "connections": [
+    { "id": "user-to-deck", "from": "developer", "to": "deck", "label": "deck start / install", "variant": "emphasis", "labelAt": [250, 398] },
+    { "id": "templates-to-deck", "from": "templates", "to": "deck", "label": "同步 / 选择", "fromSide": "top", "toSide": "bottom" },
+    { "id": "custom-to-deck", "from": "custom", "to": "deck", "label": "编辑配置", "fromSide": "top", "toSide": "bottom" },
+    { "id": "images-to-deck", "from": "images", "to": "deck", "label": "构建快照" },
+    { "id": "deck-to-podman", "from": "deck", "to": "podman" },
+    { "id": "deck-to-docker", "from": "deck", "to": "docker", "label": "检测 / 安装 / 调用", "labelAt": [820, 240] },
+    { "id": "deck-to-kiri", "from": "deck", "to": "kiri" },
+    { "id": "podman-to-runtime", "from": "podman", "to": "runtime" },
+    { "id": "docker-to-runtime", "from": "docker", "to": "runtime", "label": "运行容器", "variant": "emphasis", "labelAt": [1200, 400] },
+    { "id": "kiri-to-runtime", "from": "kiri", "to": "runtime" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Deck 负责",
+      "items": [
+        "模板、自定义配置和构建快照的生命周期",
+        "检测、引导安装并调用 Kiri / Podman / Docker",
+        "构建、启动、停止、日志、Shell 与统一清理"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Deck 不负责",
+      "items": [
+        "容器引擎、Linux VM、镜像仓库的实现与存储",
+        "业务源码和业务运行逻辑",
+        "生成标准 Dockerfile / Compose / .env 的可移植性"
+      ]
+    }
+  ]
+}

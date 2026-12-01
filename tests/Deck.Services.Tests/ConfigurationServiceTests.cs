@@ -100,6 +100,15 @@ public class ConfigurationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetConfigForQueryAsync_WhenConfigFileNotExists_ShouldNotCreateConfig()
+    {
+        var config = await _configurationService.GetConfigForQueryAsync();
+
+        Assert.NotNull(config);
+        Assert.False(_configurationService.ConfigExists());
+    }
+
+    [Fact]
     public async Task GetConfigAsync_WhenConfigFileNotExists_ShouldCreateDefaultConfig()
     {
         // Arrange - 确保配置文件不存在
@@ -110,7 +119,7 @@ public class ConfigurationServiceTests : IDisposable
 
         // Assert - 验证返回的配置
         Assert.NotNull(config);
-        Assert.Equal("git@gitee.com:zhaoquan/deck.git", config.RemoteTemplates.Repository);
+        Assert.Equal("https://gitee.com/zhaoquan/deck.git", config.RemoteTemplates.Repository);
         Assert.Equal("main", config.RemoteTemplates.Branch);
         Assert.True(config.RemoteTemplates.AutoUpdate);
         
@@ -127,7 +136,7 @@ public class ConfigurationServiceTests : IDisposable
         // Assert
         Assert.NotNull(config);
         Assert.NotNull(config.RemoteTemplates);
-        Assert.Equal("git@gitee.com:zhaoquan/deck.git", config.RemoteTemplates.Repository);
+        Assert.Equal("https://gitee.com/zhaoquan/deck.git", config.RemoteTemplates.Repository);
         Assert.Equal("main", config.RemoteTemplates.Branch);
         Assert.Equal("24h", config.RemoteTemplates.CacheTtl);
         Assert.True(config.RemoteTemplates.AutoUpdate);

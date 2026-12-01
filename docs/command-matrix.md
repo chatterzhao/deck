@@ -1,0 +1,56 @@
+# Deck 命令职能矩阵
+
+本矩阵描述 CLI 的稳定契约。桌面端复用同一 CLI，不另写容器编排逻辑。
+
+## 全局约定
+
+- 容器相关命令支持 `--engine auto|kiri|podman|docker`。
+- 显式指定引擎时严格使用该引擎；不可用则返回非零退出码，不静默回退。
+- `docker` 会清除继承的 `DOCKER_CONTEXT`；`kiri` 仅在当前进程设置 `DOCKER_CONTEXT=kiri`。
+- 长操作输出流式日志；破坏性操作默认确认，EOF 视为取消。
+- 查询命令读取 `.deck`；`start` 负责初始化项目结构和默认配置。`ps`、`images list/info`、`templates list/config`、`registry status` 在空目录中不会创建 `.deck`。
+
+## 命令矩阵
+
+| 命令 | 主要输入 | 成功结果 | 副作用 / 安全 |
+|---|---|---|---|
+| `start` | 位置参数、`--target`、`--workflow`、`--environment`、`--yes`、`--no-interactive` | 返回镜像名与容器名 | 初始化 `.deck`、同步模板、生成 Images 快照、构建并启动；非交互 direct build 必须指定环境 |
+| `stop` | 镜像名、`--engine` | 容器停止 | 按元数据解析真实容器名；无确认 |
+| `restart` | 镜像名、`--engine` | 容器重启 | 按元数据解析真实容器名；无确认 |
+| `logs` | 镜像名、`-f/--follow`、`--engine` | 输出日志 | `-f` 使用引擎流式日志，Ctrl+C 结束 |
+| `shell` | 镜像名、`--engine` | 进入容器 Shell | 交互式 PTY；退出码与容器 Shell 一致 |
+| `ps` | `-a/--all`、`--env`、`--engine` | 配置与容器状态列表 | 默认隐藏未创建项；`--all` 显示全部配置 |
+| `rm` | 容器名、`--force`、`--remove-image`、`--all`、`--engine` | 删除 Deck 归属容器 | 命名删除需确认；`--force` 跳过确认；镜像仅在 `--remove-image` 时删除 |
+| `images list` | 无 | Images/Custom/Templates 概览 | 只读文件系统 |
+| `images info` | 镜像名 | 配置完整性与目录信息 | 只读文件系统 |
+| `images clean` | `--keep`、`--name`、`--yes`、`--dry-run`、`--config-only`、`--engine` | 清理或预览清理结果 | `--keep >= 0`；`--name --yes` 支持无人值守；引擎查询失败时保留配置 |
+| `clean` | `--dry-run`、`--config-only`、`--engine` | 清理选中 Images/Custom 配置 | 无效序号返回非零；Templates 仅给更新建议 |
+| `custom list` | 无 | Custom 配置列表 | 只读 |
+| `custom create` | 名称、类型 | 创建 Custom 配置 | 拒绝覆盖与非法名称 |
+| `custom edit` | 名称、`--open` | 显示路径或用默认程序打开 | 默认只读；`--open` 才启动系统应用 |
+| `custom clean` | 名称、`--yes` | 删除 Custom 配置 | 路径边界检查；`--yes` 仅用于明确目标自动化 |
+| `templates list` | 无 | 模板列表 | 只读本地模板目录 |
+| `templates config` | 无 | 仓库、分支、缓存配置 | 读取配置 |
+| `templates update` | 无 | 从配置仓库更新模板 | 配置分支浅克隆、稀疏检出、重试与临时目录清理 |
+| `templates sync` | 无 | 同 update | 强制同步别名 |
+| `templates clean` | `--yes` | 清理本地模板缓存 | 默认确认；不影响 Custom/Images |
+| `doctor` | `--engine` | 环境诊断与退出码 | 检查引擎、Compose、磁盘、网络、仓库和目录结构 |
+| `install` | `kiri/podman/docker/auto`、`--yes`、`--no-interactive` | 安装并确认引擎就绪 | 包管理器或 Deck 弹性下载；区分已安装与可用 |
+| `registry test` | 无 | 并行镜像源探测结果 | 网络只读 |
+| `registry status` | 无 | 项目首选源与 Kiri 限制 | 不读取伪 `daemon.json` |
+| `registry configure` | 镜像源、`--yes`、`--no-interactive` | 保存项目首选源 | 仅写 Deck 配置；Kiri 无全局 registry-mirrors |
+| `--help` / `-V` | 无 | 帮助 / 版本 | 只读 |
+
+## 网络与缓存契约
+
+- Deck 自管 HTTP 下载：4 次指数退避、Range 续传、60 秒读取超时、`.part`、原子落盘。
+- rootfs 与安装包缓存在 `~/.deck/cache/`。
+- Git 模板使用配置分支浅克隆、低网速阈值和 3 次重试。
+- 容器镜像由 Podman/Docker 分层拉取，模板通过 `DOCKER_REGISTRY` 使用项目镜像源。
+
+## 验证基线
+
+- 所有命令帮助解析通过。
+- 单元测试覆盖参数构造、EOF、引擎严格选择、清理失败保护、rm 归属与确认。
+- 真实 Podman 验证覆盖构建、启动、停止、重启、日志、Shell、ps、rm、清理、模板同步、registry、doctor 和安装检测。
+- Windows 上 Tauri 桌面应用可构建并启动；前端命令构造测试与 Rust 单元测试通过。

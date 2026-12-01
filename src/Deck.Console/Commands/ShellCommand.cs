@@ -1,4 +1,6 @@
 using Deck.Core.Interfaces;
+using Deck.Core.Models;
+using Deck.Services;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 
@@ -10,16 +12,19 @@ namespace Deck.Console.Commands;
 public class ShellCommand : ContainerCommandBase
 {
     private readonly IContainerService _containerService;
+    private readonly IContainerEngineFactory _containerEngineFactory;
 
     public ShellCommand(
         IConsoleDisplay consoleDisplay,
         IInteractiveSelectionService interactiveSelection,
         ILoggingService loggingService,
         IDirectoryManagementService directoryManagement,
-        IContainerService containerService)
+        IContainerService containerService,
+        IContainerEngineFactory containerEngineFactory)
         : base(consoleDisplay, interactiveSelection, loggingService, directoryManagement)
     {
         _containerService = containerService;
+        _containerEngineFactory = containerEngineFactory;
     }
 
     /// <summary>
@@ -69,7 +74,7 @@ public class ShellCommand : ContainerCommandBase
             }
 
             // 显示教育性的 Podman 命令提示
-            ShowPodmanHint(selectedImageName, "shell");
+            ShowEngineHint(selectedImageName, "shell");
 
             // 显示进入提示
             ConsoleDisplay.ShowInfo($"🚀 进入容器开发环境: {containerName}");
@@ -78,7 +83,7 @@ public class ShellCommand : ContainerCommandBase
             ConsoleDisplay.WriteLine();
 
             // 执行Shell命令
-            var result = await ExecuteShellCommandAsync(selectedImageName, containerName, cancellationToken);
+            var result = await ExecuteShellCommandAsync(containerName, cancellationToken);
 
             if (result)
             {
@@ -94,7 +99,7 @@ public class ShellCommand : ContainerCommandBase
                 ConsoleDisplay.ShowInfo("\n💡 故障排除建议:");
                 ConsoleDisplay.WriteLine("  - 确保容器正在运行: deck start " + selectedImageName);
                 ConsoleDisplay.WriteLine("  - 检查容器状态: deck ps");
-                ConsoleDisplay.WriteLine($"  - 手动进入容器: podman exec -it {containerName} bash");
+                ConsoleDisplay.WriteLine($"  - 确认容器引擎已启动，并手动执行: exec -it {containerName} bash");
             }
 
             return result;
@@ -115,53 +120,38 @@ public class ShellCommand : ContainerCommandBase
     /// <summary>
     /// 执行实际的Shell命令
     /// </summary>
-    private async Task<bool> ExecuteShellCommandAsync(string imageName, string containerName, CancellationToken cancellationToken)
+    private async Task<bool> ExecuteShellCommandAsync(string containerName, CancellationToken cancellationToken)
     {
         try
         {
-            var imagesDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".deck", "images");
-            var imagePath = Path.Combine(imagesDir, imageName);
-            var composePath = Path.Combine(imagePath, "compose.yaml");
+            var engine = await _containerEngineFactory.GetPreferredEngineAsync();
+            if (engine == null)
+            {
+                ConsoleDisplay.ShowError("没有可用的容器引擎");
+                return false;
+            }
 
-            // 方法1: 优先使用 podman-compose exec
+            var engineName = engine.Type == ContainerEngineType.Podman ? "podman" : "docker";
             var startInfo = new ProcessStartInfo
             {
-                FileName = "podman-compose",
-                Arguments = $"-f \"{composePath}\" exec {containerName} bash",
-                WorkingDirectory = imagePath,
+                FileName = engineName,
                 UseShellExecute = false,
-                CreateNoWindow = false // 允许交互式终端
+                CreateNoWindow = false
             };
+            startInfo.ArgumentList.Add("exec");
+            startInfo.ArgumentList.Add("-it");
+            startInfo.ArgumentList.Add(containerName);
+            startInfo.ArgumentList.Add("bash");
 
             using var process = new Process { StartInfo = startInfo };
             process.Start();
             await process.WaitForExitAsync(cancellationToken);
 
-            // 如果 podman-compose exec 失败，尝试直接使用 podman exec
-            if (process.ExitCode != 0)
-            {
-                ConsoleDisplay.ShowWarning("使用 podman-compose exec 失败，尝试直接使用 podman exec...");
-                
-                var fallbackStartInfo = new ProcessStartInfo
-                {
-                    FileName = "podman",
-                    Arguments = $"exec -it {containerName} bash",
-                    UseShellExecute = false,
-                    CreateNoWindow = false
-                };
-
-                using var fallbackProcess = new Process { StartInfo = fallbackStartInfo };
-                fallbackProcess.Start();
-                await fallbackProcess.WaitForExitAsync(cancellationToken);
-                
-                return fallbackProcess.ExitCode == 0;
-            }
-
             return process.ExitCode == 0;
         }
         catch (OperationCanceledException)
         {
-            throw; // 重新抛出取消异常
+            throw;
         }
         catch (Exception ex)
         {
@@ -177,6 +167,13 @@ public class ShellCommand : ContainerCommandBase
     {
         try
         {
+            var configuredName = await GetConfiguredContainerNameAsync(imageName);
+            if (!string.IsNullOrWhiteSpace(configuredName) &&
+                await _containerService.GetContainerInfoAsync(configuredName) != null)
+            {
+                return configuredName;
+            }
+
             // 首先尝试使用镜像名称作为容器名称
             var directNameContainer = await _containerService.GetContainerInfoAsync(imageName);
             if (directNameContainer != null)

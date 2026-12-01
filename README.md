@@ -1,19 +1,43 @@
 # Deck
 
-Deck（/dɛk/ "代克" [GitHub](https://github.com/chatterzhao/deck/releases) | [Gitee](https://gitee.com/zhaoquan/deck/releases/) ）是搭建容器化开发或生产环境的命令行工具，一个 `deck start` 命令自动尝试安装 podman 或 docker 并启动、根据 deck 官方模板快速构建镜像和启动容器，减少摩擦，助力容器化开发或生产快速起步。
+**Deck 是一个容器环境配置编排 CLI：它把模板、自定义配置和构建快照转成可复现的 Kiri、Podman 或 Docker 开发/生产环境。**
 
-使用 Deck 您主要需要管理配置文档，管理文档化，配置兼容 podman-compose 和 docker-compose，假如不使用 Deck 您的配置仍然有价值，或者您之前可用的配置，可以轻松迁移到 Deck ，让您专注于业务开发而非环境配置。
+它解决的是手工复制 Dockerfile / Compose、环境参数漂移、容器与配置对不上、团队无法复用环境的问题。你仍然得到标准的 Dockerfile、Compose 和 `.env`；即使不再使用 Deck，这些配置也能直接被容器引擎使用。
 
-Deck .NET 版基于 .NET 9 构建，AOT，跨平台原生性能，支持 Windows、macOS 和 Linux 平台。
+## Deck 负责什么
 
-## Deck 主要特性
+- 管理 `.deck/templates → .deck/custom → .deck/images` 三层配置生命周期。
+- 同步团队模板、生成可编辑配置、保存可追溯的构建快照。
+- 检测、引导安装并调用 Kiri / Podman / Docker。
+- 编排构建、启动、停止、日志、Shell、端口和统一清理。
+- 让交互式使用和 AI/CI 无人值守使用共享同一套配置。
 
-- **自动安装** - 自动尝试安装 podman 或 docker 并启动
-- **模板复用** - 通过仓库维护模板文件，需要搭建环境时一个命令构建出一样的环境
-- **快速起步** - 从零到运行开发环境，只需一个 deck start 命令
-- **跨平台** - 本工具支持 Windows、macOS 和 Linux 平台使用
-- **原生性能** - 本工具 AOT 编译，启动迅速，低资源占用
-- **易扩展** - 支持自定义模板和项目特定配置，模板与工具可独立维护
+## Deck 不负责什么
+
+- 不实现容器引擎、Linux VM、镜像仓库或容器运行时。
+- 不管理业务源码，也不替业务决定运行逻辑。
+- 不把配置锁定在 Deck 中；生成物保持标准、可迁移。
+
+## 架构
+
+[打开交互式架构图](architecture.html)：查看 Deck 的管理边界，以及 Kiri、Podman、Docker 在运行时层的位置。
+
+## 最快上手
+
+安装 Deck 后，在宿主机项目根目录执行：
+
+```bash
+mkdir my-project
+cd my-project
+deck start nodejs
+```
+
+Deck 会初始化 `.deck`、同步模板、选择环境、处理端口与项目名称，然后构建并启动容器。无人值守场景可直接指定目标：
+
+```bash
+deck start --engine kiri --target template:nodejs-default \
+  --workflow build --environment dev --yes --no-interactive
+```
 
 ## 快速开始
 
@@ -61,7 +85,7 @@ cd my-project
 ```
 
 ### 执行 deck start 命令
-> 注意：deck start 命令必须在项目根目录（my-project）比如 `weichat/` 下运行，因为它会自动创建 .deck 目录，并自动把根目录挂在到容器的 workspace。此命令会自动尝试安装 podman 或 docker 并启动，如果您想手工安装或者自动安装失败，请先手工安装 [podman](https://podman.io) 和 [podman-compose](https://github.com/containers/podman-compose) 或 [docker](https://www.docker.com) 和 [docker-compose](https://docs.docker.com/compose/)
+> 注意：deck start 命令必须在项目根目录（my-project）比如 `weichat/` 下运行，因为它会自动创建 .deck 目录，并自动把根目录挂在到容器的 workspace。此命令会自动尝试安装 podman 或 docker 并启动，如果您想手工安装或者自动安装失败，请先手工安装 [podman](https://podman.io) 和 `podman compose` provider、[podman-compose](https://github.com/containers/podman-compose)，或 [docker](https://www.docker.com) 和 [docker-compose](https://docs.docker.com/compose/)。使用 `--workflow build --no-interactive` 直接构建模板时，必须同时指定 `--environment dev|test|prod`。
 ```bash
 # 在终端应用执行命令启动交互式环境选择
 deck start
@@ -91,45 +115,49 @@ your-project/
         └── python-api-20250120-0920/
 ```
 - templates 目录存放官方模板。您可在 .deck/config.json 中设置您自己的仓库链接（注意：这个目录每次执行 deck start 命令都会从仓库拉取最新模板覆盖，所以你不应在这个目录进行模板配置，否则执行命令就丢失，应该复制到 custom 目录进行配置）。`.deck/templates` 目录在您项目建议添加 .gitignore 忽略
-- custom 目录存放您的自定义模板。您可以在 custom 目录里创建新的模板，也可以复制 templates 目录里的模板来这里修改。`.deck/custom` 目录在您项目建议添加 .gitignore 忽略
-- images 目录存放您基于 templates 或 custom 目录里某个配置构建镜像的配置。为了方便您与镜像或容器进行对照，知道当前镜像或容器的构建配置是什么，除 .env 里的运行时变量可修改外（运行时变量，每次启动容器会读取。建议开发或测试可这样直接修改，标准操作应该是 custom 修改好一个配置，构建后，images 不做任何修改，永远与构建后的镜像或容器能对应上）。假如您自定义的某个配置，当您构建镜像等测试没有问题，可以复制到 templates 目录，然后提交到 github 仓库，之后执行 deck start 将会自动从仓库获取到，这也是您内部团队共用模板的方式。`.deck/images` 目录建议参与 git 跟踪，因为这是最终与您镜像和容器对应对配置。注：如果您仅仅想通过文本与团队进行分享而不是镜像文件，请禁止在容器内部手工修改配置版本，比如 dotnet8 -> dotnet9 等，否则您别人用您的配置拉取的镜像，运行您的项目可能与您的不一致。
+- custom 目录存放您的自定义模板。您可以在 custom 目录里创建新的模板，也可以复制 templates 目录里的模板来这里修改。`.deck/custom` 目录建议参与 git 跟踪，便于团队共享可编辑配置；Deck 生成的 `.gitignore` 不会忽略该目录。
+- images 目录存放您基于 templates 或 custom 目录里某个配置构建镜像的配置。为了方便您与镜像或容器进行对照，知道当前镜像或容器的构建配置是什么，除 .env 里的运行时变量可修改外（运行时变量，每次启动容器会读取。建议开发或测试可这样直接修改，标准操作应该是 custom 修改好一个配置，构建后，images 不做任何修改，永远与构建后的镜像或容器能对应上）。假如您自定义的某个配置，当您构建镜像等测试没有问题，可以复制到 templates 目录，然后提交到 github 仓库，之后执行 deck start 将会自动从仓库获取到，这也是您内部团队共用模板的方式。`.deck/images` 是构建快照，Deck 生成的 `.gitignore` 默认忽略该目录；如需共享快照，可自行调整忽略规则。注：如果您仅仅想通过文本与团队进行分享而不是镜像文件，请禁止在容器内部手工修改配置版本，比如 dotnet8 -> dotnet9 等，否则您别人用您的配置拉取的镜像，运行您的项目可能与您的不一致。
 - config.json 用于存放配置模板的链接。如果您想更换模板为您自己的仓库，您需要修改链接，否则不需要修改
 
-### deck 其他命令
-> 可使用 podman 相关命令代替，本工具主要解决的是 start 命令相关的功能
+### 命令价值对照表
 
-```bash
-# 查看帮助
-deck --help
-deck <command> --help             # 如 deck stat --help
-# 系统管理
-deck doctor                       # 系统诊断
-deck clean                        # 智能清理（三层配置选择：Images/Custom/Templates）
+下表中 `<engine>` 表示 `docker`、`podman` 或 `kiri`。完整的命令职能、自动化与安全契约见 [命令职能矩阵](docs/command-matrix.md)。Deck 不是替代这些引擎，而是在引擎命令之上增加配置管理、项目上下文和生命周期编排。Kiri 通过内置的 `kiri` Docker context 接入，Deck 仅在自身进程内设置 `DOCKER_CONTEXT=kiri`，不会修改您的全局默认 context；选择 `docker` 时会清除继承的 `DOCKER_CONTEXT`。Kiri 不读取 `daemon.json`，镜像源通过模板的 `DOCKER_REGISTRY` 生效。`start`、`stop`、`restart`、`logs`、`shell`、`doctor`、`clean`、`images clean`、`ps`、`rm` 均支持 `--engine auto|kiri|podman|docker`。显式指定引擎时不会回退到其他引擎，所选引擎不可用时命令返回非零退出码。
 
-# 环境管理
-deck stop [CONTAINER-NAME/ID]     # 停止指定容器（无容器ID时显示交互式列表，可以输入序号选择）
-deck restart [CONTAINER-NAME/ID]  # 重启指定容器（无容器ID时显示交互式列表，可以输入序号选择）
-deck logs [CONTAINER-NAME/ID] [-f] # 查看容器日志（无容器ID时显示交互式列表，可以输入序号选择）
-deck shell [CONTAINER-NAME/ID]    # 进入容器shell（无容器ID时显示交互式列表）
-deck ps                           # 显示当前项目相关容器
-deck rm [CONTAINER-NAME/ID]       # 删除容器（无容器ID时显示交互式列表，可以输入序号选择）
+| Deck 命令 | 等效引擎命令或组合 | Deck 额外生成 / 负责 | 直接用引擎时 Deck 不知道什么 |
+|---|---|---|---|
+| `deck start` | `<engine> compose up -d --build` | 同步模板、选择配置、生成 Images 快照、更新 `.env`/Compose、处理端口和项目名、复用已有容器 | 当前目录对应哪个 Deck 配置、历史构建和环境类型 |
+| `deck stop` | `<engine> stop <name/id>` | 从镜像名解析真实容器，支持交互选择 | 镜像、配置目录与容器的对应关系 |
+| `deck restart` | `<engine> restart <name/id>` | 同上，并保持项目上下文 | 容器是否由当前 Deck 项目创建 |
+| `deck logs [-f]` | `<engine> logs [-f] <name/id>` | 解析真实容器名，支持项目内选择与实时跟随 | 日志属于哪个 Images 快照 |
+| `deck shell` | `<engine> exec -it <name/id> bash` | 自动选择引擎并解析容器 | 配置与运行容器的映射 |
+| `deck ps` | `<engine> ps -a` | 按当前项目过滤并关联 Images/Custom/Templates | 哪些容器属于当前项目 |
+| `deck rm [--remove-image]` | `<engine> rm [-f] <name/id>` | 项目内选择、命名删除前确认、按 Deck 元数据或 Compose 标签过滤容器；关联镜像仅在 `--remove-image` 时删除 | 删除后 `.deck` 配置是否应同步清理 |
+| `deck images list` | 读取 `.deck/images` | 统一展示配置与目录完整性 | 配置是否完整、目录大小与创建时间 |
+| `deck images info` | 读取 `.deck/images` 与文件系统 | 汇总配置、文件系统和目录状态；容器运行状态使用 `deck ps` | 配置快照与目录的完整关系 |
+| `deck images clean` | `<engine> rm -f` + `<engine> rmi -f` + 删除配置目录 | 清理选中镜像、同名容器与配置目录，带生产容器保护、确认和 `--dry-run`/`--config-only`；`--name --yes` 支持自动化 | 哪些资源可以安全一起删除 |
+| `deck clean` | 上述清理命令的组合 | 在 Images/Custom/Templates 间统一选择；Templates 仅提供更新建议 | 用户真正想清理哪一层 |
+| `deck custom list` | 列出 `.deck/custom` | 提供 Deck 配置视图 | 目录是否有完整 Dockerfile/Compose/.env |
+| `deck custom create` | 复制模板 + 修改 `PROJECT_NAME` | 模板筛选、名称校验、防覆盖 | 新配置来自哪个模板 |
+| `deck custom edit` | 无直接等价命令 | 显示配置文件路径；`--open` 使用系统默认程序打开首个现有配置文件 | 配置目录与关键文件是否完整 |
+| `deck custom clean [--yes]` | 删除 `.deck/custom/<name>` | 二次确认和路径安全校验；`--yes` 用于明确目标的自动化清理 | 目录是否位于 Deck 管理边界内 |
+| `deck templates list` | 列出 `.deck/templates` | 提供可用模板视图 | 模板来源和可用性 |
+| `deck templates update` | `git clone/pull` 模板仓库 | 按 `.deck/config.json` 同步并覆盖模板 | 远程模板仓库、分支和缓存策略 |
+| `deck templates config` | 读取 `.deck/config.json` | 展示 Deck 模板配置 | 配置来源和合并规则 |
+| `deck templates sync` | 等同 update | 强制从配置的远程仓库同步模板 | 远程模板仓库、分支和缓存策略 |
+| `deck templates clean` | 删除本地模板缓存 | 清理 `.deck/templates`，`--yes` 跳过确认；下次 start/update 自动恢复 | 模板会自动同步覆盖 |
+| `deck doctor` | `<engine> info` + 磁盘/网络/工具检查 | 检查 `.deck`、引擎、Compose、空间和模板仓库 | 当前项目是否具备完整运行条件 |
+| `deck install <kiri\|podman\|docker\|auto>` | Homebrew / WinGet / APT 等安装命令 | 检测系统、选择引擎、安装并初始化 context/machine；区分“已安装”和“引擎已就绪” | 应该安装哪个引擎以及如何接入 Deck |
+| `deck registry test/status/configure` | HTTP 探测 + 项目配置写入 | 实测国内源、更新项目首选源（Kiri 不支持全局镜像配置） | 哪个镜像源当前可用、模板应使用哪个前缀 |
+| `deck --help` / `deck <command> --help` | `<engine> --help` | 查看 Deck 的参数和交互契约 | Deck 特有的配置与生命周期选项 |
 
-# 配置管理
-# 镜像三层管理（优化：统一管理Deck配置+Podman镜像+容器）
-deck images list                  # 分类列出（类似start 列出可选环境那种效果）：images 目录的所有目录的目录名+Podman与这些目录名相同的镜像+与这些目录名相同的容器
-deck images clean                 # 三层统一清理（列出所有可选的images目录的目录名，输入需要清理的序号，让用户输入y/n 确认，一次性清理与目录名相同的容器，镜像，配置目录）
-deck images info [TARGET]         # 显示详细信息（无target时三层交互式选择）
-deck images help                  # 显示 images 命令的说明
+## 🌐 网络韧性与缓存
 
-# 自定义配置管理
-deck custom list                  # 列出custom目录下所有配置目录的目录名(等价 ls)
-deck custom clean                 # 清理自定义配置目录（交互式选择,，可以输入序号选择）
+Deck 对不同类型的下载采用不同策略：
 
-# 模板管理
-deck templates list               # 列出templates 目录下的目录的目录名（也就时配置名）
-deck templates update             # 从仓库更新模板（覆盖式）
-deck templates clean              # 提示使用update替代（templates每次start自动覆盖，所以清理意义不大）
-```
+- **Podman rootfs 与安装包**：Deck 使用 HTTP 下载器，支持 4 次指数退避重试、HTTP Range 断点续传、60 秒读取超时、`.part` 临时文件和原子落盘；文件缓存在 `~/.deck/cache/podman-rootfs/` 与 `~/.deck/cache/podman-installer/`。rootfs 下载失败时回退到 `podman machine init` 自带下载。
+- **Git 模板**：按 `remoteTemplates.branch` 配置分支进行浅克隆，只稀疏检出 `templates`；Git 使用低网速阈值，克隆失败最多重试 3 次并清理不完整临时目录。
+- **容器镜像**：由 Podman/Docker 分层拉取并缓存；模板通过 `DOCKER_REGISTRY` 使用项目首选镜像源，Kiri 不支持全局 `daemon.json` 镜像配置。
+- **镜像源探测**：并行测试候选源，单个源 8 秒超时；`deck registry configure` 只更新项目首选源，不修改引擎全局配置。
 
 ## 📚 使用指南
 
@@ -158,82 +186,40 @@ Templates list:
 
 **三层统一管理示例（.NET版本重要优化）：**
 
-**`deck images list` - 三层统一展示：**
+**`deck images list` / `deck images info <名称>` - 配置目录信息：**
 ```bash
 $ deck images list
-当前项目镜像资源：
+当前项目 Images 配置：
+1. nodejs-app-20250121-1430
+2. python-api-20250120-0920
 
-Deck Images配置 (.deck/images/)：
-1. nodejs-app-20250121-1430 (构建时间: 2025-01-21 14:30)
-2. python-api-20250120-0920 (构建时间: 2025-01-20 09:20)
-
-Podman 镜像：
-3. localhost/nodejs-app-20250121-1430:latest (大小: 1.2GB)
-4. localhost/python-api-20250120-0920:latest (大小: 856MB)
-
-相关容器：
-5. nodejs-app-20250121-1430-dev (运行中) 基于镜像#3-开发[ID: a1b2c3d4]
-6. nodejs-app-20250121-1430-test (已停止) 基于镜像#3-测试[ID: e5f6g7h8]
-7. nodejs-app-20250121-1430-prod (运行中) 基于镜像#3-生产 [ID: x9y8z7w6]
-
-💡 部分等效Podman命令：
-   cd .deck/images ls     # 查看images 目录下的目录名
-   podman images          # 查看所有镜像
-   podman ps -a           # 查看所有容器
+$ deck images info nodejs-app-20250121-1430
+配置目录: .deck/images/nodejs-app-20250121-1430
+Dockerfile: 存在
+compose.yaml: 存在
+.env: 存在
 ```
+> `images list/info` 读取 `.deck/images` 与文件系统，不查询容器引擎；容器运行状态请使用 `deck ps`。
 
-**`deck images clean` - 三层统一清理：**
+**`deck images clean` - 清理选中资源：**
 ```bash
-$ deck images clean
-请选择要清理的目标：
+$ deck images clean --keep 5 --engine podman
+请选择清理策略：
+1. 清理旧镜像（每个前缀保留最新 5 个）
+2. 选择单个 Images 配置目录
 
-Deck Images配置：
-1. nodejs-app-20250121-1430 配置目录
-2. python-api-20250120-0920 配置目录
-
-Podman 镜像：
-3. localhost/nodejs-app-20250121-1430:latest (1.2GB)
-4. localhost/python-api-20250120-0920:latest (856MB)
-
-相关容器：
-5. nodejs-app-dev (运行中) [ID: a1b2c3d4]
-6. nodejs-app-test (已停止) [ID: e5f6g7h8]
-7. python-api-prod (运行中) [ID: x9y8z7w6]
-
-请输入序号: 3
-
-⚠️ 警告：删除Podman镜像将同步删除以下内容：
-- 如果这个镜像对应有生产容器，含未运行（xx-prod），则这个命令终止，引导提醒有生产容器，超级危险操作，谨慎操作，确定后告诉用什么方式先删除生产容器
-- 镜像：localhost/nodejs-app-20250121-1430:latest
-- 相关容器：nodejs-app-20250121-1430-dev (运行中), nodejs-app-20250121-1430-test (已停止)，
-- Deck配置：.deck/images/nodejs-app-20250121-1430/
-
-请选择清理方式：
-1. 强制删除镜像+所有相关容器+Deck配置目录（无生产容器含未运行）
-2. 删除镜像+容器+配置+构建缓存（⚠️ 不推荐，重建需重新下载，无生产容器含未运行）
-
-请输入选项: 1
-确认删除？这将无法撤销 (y/n): y
-
-正在清理镜像相关资源...
-✅ 已停止并删除容器：nodejs-app-20250121-1430-dev (a1b2c3d4)
-✅ 已删除容器：nodejs-app-20250121-1430-test (e5f6g7h8)
-✅ 已删除镜像：localhost/nodejs-app-20250121-1430:latest
-✅ 已删除配置目录：.deck/images/nodejs-app-20250121-1430/
-
-💡 等效Podman命令序列：
-   podman rm -f a1b2c3d4 e5f6g7h8
-   podman rmi localhost/nodejs-app-20250121-1430:latest
+# 选择目录清理时，会检查同名容器、镜像和生产容器保护，
+# 确认后删除容器、镜像与 .deck/images/<名称> 目录。
+# --dry-run 只展示计划；--config-only 只删除配置目录；--keep 必须 >= 0。
 ```
 
-**`deck templates clean` - 智能提示替代方案：**
+**`deck templates clean` - 清理本地模板缓存：**
 ```bash
-$ deck templates clean
-
-💡 提示：命令已终止。templates 目录每次执行 deck start 时都会从远程仓库自动覆盖更新，清理无意义，建议使用以下命令替代：
-- deck templates update  # 立即从仓库更新模板
-- deck start   # 会自动更新并使用最新模板
+$ deck templates clean --yes
+✅ 本地模板缓存已清理
+💡 下次 deck start 或 deck templates update 会重新同步模板
 ```
+> 不带 `--yes` 时会先要求确认；该命令只清理 `.deck/templates`，不影响 `.deck/custom` 与 `.deck/images`。
 
 ### 交互式选择体验（.NET版本优化）
 
@@ -335,11 +321,37 @@ podman system prune -f
 
 ## 🛠️ 系统要求
 
-- **容器引擎**: Docker 或 Podman（推荐）
+- **容器引擎**: Docker、Podman 或 Kiri（Kiri 通过 Docker context 接入）
 - **操作系统**: 
   - Windows 10/11 (x64/ARM64)
   - macOS 10.15+ (Intel/Apple Silicon)
   - Linux (x64/ARM64)
+
+## 🖥️ Deck Desktop
+
+Deck Desktop 是 CLI 的图形化控制台，提供项目概览、Templates/Custom/Images 管理、模板与镜像源操作、命令输出面板和多标签内嵌终端。业务逻辑仍由 `deck` CLI 执行，桌面端通过结构化参数调用，不直接操作 Podman/Docker。
+
+- 架构与边界：[docs/desktop/architecture.md](docs/desktop/architecture.md)
+- 实施计划与验收：[docs/desktop/implementation-plan.md](docs/desktop/implementation-plan.md)
+- 桌面开发与打包：[desktop/README.md](desktop/README.md)
+
+开发：
+
+```bash
+cd desktop
+npm install
+npm run tauri dev
+```
+
+检查：
+
+```bash
+npm test
+npm run build
+cd src-tauri && cargo test
+```
+
+Windows 需要 WebView2 Runtime 与 Microsoft C++ Build Tools；macOS/Linux 使用系统 WebView。
 
 ## 🤝 贡献
 
@@ -347,9 +359,11 @@ podman system prune -f
 
 ### 开发环境搭建
 
+从源码构建和运行测试需要 **.NET 10 SDK**（.NET 10 LTS）。
+
 ```bash
 # 克隆仓库
-git clone https://gitee.com/zhaoquan/deck.git # 或 git clone https://gitee.com/zhaoquan/deck.git
+git clone https://gitee.com/zhaoquan/deck.git # 或 git clone https://github.com/chatterzhao/deck.git
 cd deck
 
 # 安装依赖

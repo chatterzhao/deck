@@ -1,14 +1,14 @@
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Services;
 using Microsoft.Extensions.Logging;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace Deck.Console.Commands;
 
 /// <summary>
 /// Rm命令 - 容器删除和交互式选择
-/// 基于deck-shell的remove_image和clean_old_images实现，提供智能清理和交互式确认
+/// 仅删除能够通过 Deck 元数据或 Compose 标签确认归属的容器。
 /// </summary>
 public class RmCommand
 {
@@ -16,42 +16,69 @@ public class RmCommand
     private readonly IDirectoryManagementService _directoryManagement;
     private readonly IInteractiveSelectionService _interactiveSelection;
     private readonly ILoggingService _loggingService;
+    private readonly IContainerEngineFactory _containerEngineFactory;
+    private readonly IProcessRunner _processRunner;
     private readonly ILogger _logger;
+    private string _engineCommand = "podman";
 
     public RmCommand(
         IConsoleDisplay consoleDisplay,
         IDirectoryManagementService directoryManagement,
         IInteractiveSelectionService interactiveSelection,
-        ILoggingService loggingService)
+        ILoggingService loggingService,
+        IContainerEngineFactory containerEngineFactory,
+        IProcessRunner processRunner)
     {
         _consoleDisplay = consoleDisplay;
         _directoryManagement = directoryManagement;
         _interactiveSelection = interactiveSelection;
         _loggingService = loggingService;
+        _containerEngineFactory = containerEngineFactory;
+        _processRunner = processRunner;
         _logger = _loggingService.GetLogger("Deck.Console.RmCommand");
     }
 
     /// <summary>
     /// 执行容器删除
     /// </summary>
-    public async Task<bool> ExecuteAsync(string? containerName = null, bool force = false, bool all = false)
+    public async Task<bool> ExecuteAsync(
+        string? containerName = null,
+        bool force = false,
+        bool all = false,
+        bool removeImage = false)
     {
         try
         {
-            _logger.LogInformation("Starting rm command execution with container: {Container}, force: {Force}, all: {All}", 
-                containerName ?? "interactive", force, all);
+            _logger.LogInformation(
+                "Starting rm command execution with container: {Container}, force: {Force}, removeImage: {RemoveImage}, all: {All}",
+                containerName ?? "interactive", force, removeImage, all);
+
+            if (all && !string.IsNullOrWhiteSpace(containerName))
+            {
+                _consoleDisplay.ShowError("--all 不能与容器名称同时使用");
+                return false;
+            }
+
+            var engine = await _containerEngineFactory.GetPreferredEngineAsync()
+                ?? throw new InvalidOperationException("没有可用的容器引擎");
+            _engineCommand = engine.Type switch
+            {
+                ContainerEngineType.Docker => "docker",
+                ContainerEngineType.Podman => "podman",
+                _ => throw new InvalidOperationException("没有可用的容器引擎")
+            };
 
             if (all)
             {
-                return await RemoveAllContainersAsync(force);
-            }
-            
-            if (!string.IsNullOrEmpty(containerName))
-            {
-                return await RemoveSpecificContainerAsync(containerName, force);
+                return await RemoveAllContainersAsync(force, removeImage);
             }
 
-            return await RemoveContainerInteractiveAsync(force);
+            if (!string.IsNullOrWhiteSpace(containerName))
+            {
+                return await RemoveSpecificContainerAsync(containerName.Trim(), force, removeImage);
+            }
+
+            return await RemoveContainerInteractiveAsync(force, removeImage);
         }
         catch (Exception ex)
         {
@@ -64,22 +91,20 @@ public class RmCommand
     /// <summary>
     /// 交互式删除容器
     /// </summary>
-    private async Task<bool> RemoveContainerInteractiveAsync(bool force)
+    private async Task<bool> RemoveContainerInteractiveAsync(bool force, bool removeImage)
     {
         _consoleDisplay.ShowInfo("🗑️ 容器删除 - 交互式选择");
         _consoleDisplay.WriteLine();
 
-        // 获取可删除的容器列表
         var containers = await GetRemovableContainersAsync();
-        
+
         if (!containers.Any())
         {
-            _consoleDisplay.ShowInfo("📋 当前无可删除的容器");
-            _consoleDisplay.ShowInfo("💡 只能删除已停止或已创建状态的容器");
+            _consoleDisplay.ShowInfo("📋 当前无可删除的 Deck 容器");
+            _consoleDisplay.ShowInfo("💡 只能删除已停止、已创建或能够确认 Deck 归属的容器");
             return true;
         }
 
-        // 显示容器列表
         _consoleDisplay.ShowInfo($"找到 {containers.Count} 个可删除的容器:");
         _consoleDisplay.WriteLine();
 
@@ -90,7 +115,6 @@ public class RmCommand
             Description = GetContainerDescription(c)
         }).ToList();
 
-        // 添加批量选项
         if (containers.Count > 1)
         {
             selectionOptions.Add(new SelectableOption
@@ -103,8 +127,8 @@ public class RmCommand
             selectionOptions.Add(new SelectableOption
             {
                 Value = "remove-all-stopped",
-                DisplayName = "🗑️ 删除所有已停止的容器",
-                Description = "删除所有状态为已停止的容器"
+                DisplayName = "🗑️ 删除所有已停止的 Deck 容器",
+                Description = "删除所有状态为已停止的 Deck 容器"
             });
         }
 
@@ -121,33 +145,32 @@ public class RmCommand
             Items = selectionOptions,
             AllowMultiple = true
         };
-        
+
         var result = await _interactiveSelection.ShowMultipleSelectionAsync(selector);
-        
+
         if (result.IsCancelled)
         {
             _consoleDisplay.ShowInfo("❌ 用户取消删除操作");
             return true;
         }
-        
-        var selectedOptions = result.SelectedItems;
 
+        var selectedOptions = result.SelectedItems;
         if (!selectedOptions.Any())
         {
             return true;
         }
 
-        // 处理选择结果
-        return await ProcessRemovalSelectionsAsync(selectedOptions, containers, force);
+        return await ProcessRemovalSelectionsAsync(selectedOptions, containers, force, removeImage);
     }
 
     /// <summary>
     /// 处理删除选择
     /// </summary>
     private async Task<bool> ProcessRemovalSelectionsAsync(
-        List<SelectableOption> selections, 
-        List<RemovableContainer> containers, 
-        bool force)
+        List<SelectableOption> selections,
+        List<RemovableContainer> containers,
+        bool force,
+        bool removeImage)
     {
         var allSuccess = true;
 
@@ -156,20 +179,19 @@ public class RmCommand
             switch (selection.Value)
             {
                 case "cleanup-old":
-                    allSuccess &= await SmartCleanupContainersAsync(containers, force);
+                    allSuccess &= await SmartCleanupContainersAsync(containers, force, removeImage);
                     break;
-                
+
                 case "remove-all-stopped":
                     var stoppedContainers = containers.Where(c => c.Status == ContainerStatus.Stopped).ToList();
-                    allSuccess &= await RemoveMultipleContainersAsync(stoppedContainers, force);
+                    allSuccess &= await RemoveMultipleContainersAsync(stoppedContainers, force, removeImage);
                     break;
-                
+
                 default:
-                    // 删除特定容器
                     var container = containers.FirstOrDefault(c => c.ContainerName == selection.Value);
                     if (container != null)
                     {
-                        allSuccess &= await RemoveContainerAsync(container, force);
+                        allSuccess &= await RemoveContainerAsync(container, force, removeImage);
                     }
                     break;
             }
@@ -181,13 +203,15 @@ public class RmCommand
     /// <summary>
     /// 智能清理容器 - 基于deck-shell的clean_old_images逻辑
     /// </summary>
-    private async Task<bool> SmartCleanupContainersAsync(List<RemovableContainer> containers, bool force)
+    private async Task<bool> SmartCleanupContainersAsync(
+        List<RemovableContainer> containers,
+        bool force,
+        bool removeImage)
     {
         try
         {
             _consoleDisplay.ShowInfo("🧹 开始智能清理...");
 
-            // 按项目前缀分组
             var groupedContainers = containers
                 .GroupBy(c => GetProjectPrefix(c.Name))
                 .ToList();
@@ -198,21 +222,19 @@ public class RmCommand
             foreach (var group in groupedContainers)
             {
                 var projectContainers = group.OrderByDescending(c => c.CreatedTime).ToList();
-                
+
                 if (projectContainers.Count <= 1)
                 {
-                    // 只有一个容器，跳过
                     continue;
                 }
 
-                // 保留最新的，删除其余的
                 var containersToRemove = projectContainers.Skip(1).ToList();
-                
+
                 _consoleDisplay.ShowInfo($"📦 项目 '{group.Key}': 保留最新容器，删除 {containersToRemove.Count} 个旧容器");
 
                 foreach (var container in containersToRemove)
                 {
-                    if (await RemoveContainerAsync(container, force, false))
+                    if (await RemoveContainerAsync(container, force, removeImage, false))
                     {
                         totalRemoved++;
                     }
@@ -245,47 +267,62 @@ public class RmCommand
     /// <summary>
     /// 删除指定名称的容器
     /// </summary>
-    private async Task<bool> RemoveSpecificContainerAsync(string containerName, bool force)
+    private async Task<bool> RemoveSpecificContainerAsync(
+        string containerName,
+        bool force,
+        bool removeImage)
     {
         var containers = await GetRemovableContainersAsync();
-        var container = containers.FirstOrDefault(c => 
+        var container = containers.FirstOrDefault(c =>
             c.ContainerName.Equals(containerName, StringComparison.OrdinalIgnoreCase) ||
             c.Name.Equals(containerName, StringComparison.OrdinalIgnoreCase));
 
         if (container == null)
         {
-            _consoleDisplay.ShowError($"❌ 容器 '{containerName}' 未找到或不可删除");
+            _consoleDisplay.ShowError($"❌ 容器 '{containerName}' 未找到、不可删除或不属于当前 Deck 项目");
             _consoleDisplay.ShowInfo("💡 使用 'deck ps' 查看可用容器");
-            _consoleDisplay.ShowInfo("💡 只能删除已停止或已创建状态的容器");
+            _consoleDisplay.ShowInfo("💡 只能删除已停止或已创建状态的 Deck 容器");
             return false;
         }
 
-        return await RemoveContainerAsync(container, force);
+        if (!force)
+        {
+            var confirmed = await _interactiveSelection.ShowConfirmationAsync(
+                $"确认删除容器 '{container.ContainerName}'？",
+                false);
+            if (!confirmed)
+            {
+                _consoleDisplay.ShowInfo("已取消删除操作");
+                return true;
+            }
+        }
+
+        return await RemoveContainerAsync(container, force, removeImage);
     }
 
     /// <summary>
-    /// 删除所有容器
+    /// 删除所有可删除的 Deck 容器
     /// </summary>
-    private async Task<bool> RemoveAllContainersAsync(bool force)
+    private async Task<bool> RemoveAllContainersAsync(bool force, bool removeImage)
     {
-        _consoleDisplay.ShowWarning("⚠️ 即将删除所有容器！");
-        
+        _consoleDisplay.ShowWarning("⚠️ 即将删除所有已停止或已创建的 Deck 容器！");
+
         if (!force)
         {
             var options = new List<SelectableOption>
             {
-                new SelectableOption { Value = "yes", DisplayName = "是 - 删除所有容器" },
-                new SelectableOption { Value = "no", DisplayName = "否 - 取消删除" }
+                new() { Value = "yes", DisplayName = "是 - 删除所有可删除的 Deck 容器" },
+                new() { Value = "no", DisplayName = "否 - 取消删除" }
             };
 
             var selector = new InteractiveSelector<SelectableOption>
             {
-                Prompt = "确定要删除所有容器吗？",
+                Prompt = "确定要删除所有可删除的 Deck 容器吗？",
                 Items = options
             };
-            
+
             var confirmation = await _interactiveSelection.ShowSingleSelectionAsync(selector);
-            
+
             if (confirmation.IsCancelled || confirmation.SelectedItem?.Value != "yes")
             {
                 _consoleDisplay.ShowInfo("❌ 用户取消删除操作");
@@ -294,17 +331,20 @@ public class RmCommand
         }
 
         var containers = await GetRemovableContainersAsync();
-        return await RemoveMultipleContainersAsync(containers, force);
+        return await RemoveMultipleContainersAsync(containers, force, removeImage);
     }
 
     /// <summary>
     /// 删除多个容器
     /// </summary>
-    private async Task<bool> RemoveMultipleContainersAsync(List<RemovableContainer> containers, bool force)
+    private async Task<bool> RemoveMultipleContainersAsync(
+        List<RemovableContainer> containers,
+        bool force,
+        bool removeImage)
     {
         if (!containers.Any())
         {
-            _consoleDisplay.ShowInfo("📋 无容器需要删除");
+            _consoleDisplay.ShowInfo("📋 无 Deck 容器需要删除");
             return true;
         }
 
@@ -313,7 +353,7 @@ public class RmCommand
 
         foreach (var container in containers)
         {
-            if (await RemoveContainerAsync(container, force, false))
+            if (await RemoveContainerAsync(container, force, removeImage, false))
             {
                 successCount++;
             }
@@ -324,7 +364,7 @@ public class RmCommand
         }
 
         _consoleDisplay.ShowInfo($"📊 删除结果: {successCount}/{containers.Count} 个容器已删除");
-        
+
         if (allSuccess)
         {
             _consoleDisplay.ShowSuccess("🎉 所有容器删除成功");
@@ -340,7 +380,11 @@ public class RmCommand
     /// <summary>
     /// 删除单个容器
     /// </summary>
-    private async Task<bool> RemoveContainerAsync(RemovableContainer container, bool force, bool showIndividualResult = true)
+    private async Task<bool> RemoveContainerAsync(
+        RemovableContainer container,
+        bool force,
+        bool removeImage,
+        bool showIndividualResult = true)
     {
         try
         {
@@ -349,12 +393,11 @@ public class RmCommand
                 _consoleDisplay.ShowInfo($"🗑️ 删除容器: {container.Name}");
             }
 
-            // 1. 停止容器（如果正在运行）
             if (container.Status == ContainerStatus.Running)
             {
                 _consoleDisplay.ShowInfo("  ⏹️  容器正在运行，先停止...");
-                var stopSuccess = await ExecuteCommandAsync($"podman stop {container.ContainerName}");
-                
+                var stopSuccess = await ExecuteCommandAsync($"stop {container.ContainerName}");
+
                 if (!stopSuccess && !force)
                 {
                     _consoleDisplay.ShowError($"  ❌ 无法停止容器 {container.ContainerName}");
@@ -362,10 +405,9 @@ public class RmCommand
                 }
             }
 
-            // 2. 删除容器
-            var removeCommand = force ? 
-                $"podman rm -f {container.ContainerName}" : 
-                $"podman rm {container.ContainerName}";
+            var removeCommand = force
+                ? $"rm -f {container.ContainerName}"
+                : $"rm {container.ContainerName}";
 
             var removeSuccess = await ExecuteCommandAsync(removeCommand);
 
@@ -375,11 +417,17 @@ public class RmCommand
                 return false;
             }
 
-            // 3. 删除关联的镜像（如果存在且没有其他容器使用）
-            if (await ShouldRemoveImageAsync(container.ImageName))
+            // 关联镜像删除是显式 opt-in；不加 -f，避免删除仍被其他容器使用的镜像。
+            if (removeImage &&
+                !string.IsNullOrWhiteSpace(container.ImageName) &&
+                container.ImageName != "<none>")
             {
-                _consoleDisplay.ShowInfo("  🖼️  删除关联镜像...");
-                await ExecuteCommandAsync($"podman rmi {container.ImageName}");
+                _consoleDisplay.ShowInfo("  🖼️ 删除关联镜像...");
+                if (!await ExecuteCommandAsync($"rmi {container.ImageName}"))
+                {
+                    _consoleDisplay.ShowError($"  ❌ 容器已删除，但关联镜像删除失败: {container.ImageName}");
+                    return false;
+                }
             }
 
             if (showIndividualResult)
@@ -399,177 +447,229 @@ public class RmCommand
     }
 
     /// <summary>
-    /// 获取可删除的容器列表
+    /// 获取可删除的 Deck 容器列表。查询失败时抛出异常，不能当作空 inventory。
     /// </summary>
     private async Task<List<RemovableContainer>> GetRemovableContainersAsync()
     {
-        try
-        {
-            var containers = new List<RemovableContainer>();
+        var knownProjects = await GetDeckProjectNamesAsync();
+        var result = await _processRunner.RunAsync(
+            _engineCommand,
+            "ps -a --format \"{{json .}}\"",
+            CancellationToken.None);
 
-            // 获取所有容器状态
-            var allContainersOutput = await ExecuteCommandWithOutputAsync("podman ps -a --format \"{{.Names}},{{.Image}},{{.Status}},{{.CreatedAt}}\"");
-            
-            if (string.IsNullOrWhiteSpace(allContainersOutput))
+        if (!result.IsSuccess)
+        {
+            var error = string.IsNullOrWhiteSpace(result.StandardError)
+                ? $"引擎命令失败（退出码 {result.ExitCode}）"
+                : result.StandardError.Trim();
+            throw new InvalidOperationException($"无法查询容器列表: {error}");
+        }
+
+        var containers = new List<RemovableContainer>();
+        foreach (var line in result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var container = ParseContainer(line.Trim(), knownProjects);
+            if (container is { Status: not ContainerStatus.Running })
             {
-                return containers;
+                containers.Add(container);
+            }
+        }
+
+        return containers.OrderBy(c => c.Name).ThenByDescending(c => c.CreatedTime).ToList();
+    }
+
+    private async Task<HashSet<string>> GetDeckProjectNamesAsync()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var images = await _directoryManagement.GetImagesAsync() ?? new List<ConfigurationOption>();
+
+        foreach (var image in images)
+        {
+            AddProjectName(names, image.Name);
+            AddProjectName(names, image.Metadata?.ContainerName);
+
+            if (image.Metadata?.RuntimeVariables != null &&
+                image.Metadata.RuntimeVariables.TryGetValue("PROJECT_NAME", out var projectName))
+            {
+                AddProjectName(names, projectName);
             }
 
-            var lines = allContainersOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            
-            foreach (var line in lines)
+            if (!string.IsNullOrWhiteSpace(image.Path))
             {
-                var parts = line.Split(',');
-                if (parts.Length >= 3)
+                var envPath = Path.Combine(image.Path, ".env");
+                if (File.Exists(envPath))
                 {
-                    var containerName = parts[0].Trim();
-                    var imageName = parts[1].Trim();
-                    var status = parts[2].Trim().ToLowerInvariant();
-                    var createdAt = parts.Length > 3 ? parts[3].Trim() : "";
-
-                    // 只包含可删除的容器（非运行状态）
-                    var containerStatus = ParseContainerStatus(status);
-                    if (containerStatus != ContainerStatus.Running)
+                    foreach (var envLine in await File.ReadAllLinesAsync(envPath))
                     {
-                        containers.Add(new RemovableContainer
+                        var trimmed = envLine.Trim();
+                        if (trimmed.StartsWith("PROJECT_NAME=", StringComparison.OrdinalIgnoreCase))
                         {
-                            Name = ExtractProjectName(containerName),
-                            ContainerName = containerName,
-                            ImageName = imageName,
-                            Status = containerStatus,
-                            CreatedTime = ParseCreatedTime(createdAt)
-                        });
+                            AddProjectName(names, trimmed["PROJECT_NAME=".Length..].Trim().Trim('"', '\''));
+                        }
                     }
                 }
             }
-
-            return containers.OrderBy(c => c.Name).ThenByDescending(c => c.CreatedTime).ToList();
         }
-        catch (Exception ex)
+
+        return names;
+    }
+
+    private static void AddProjectName(HashSet<string> names, string? projectName)
+    {
+        if (!string.IsNullOrWhiteSpace(projectName))
         {
-            _logger.LogError(ex, "Failed to get removable containers");
-            return new List<RemovableContainer>();
+            names.Add(projectName.Trim());
         }
     }
 
-    /// <summary>
-    /// 判断是否应该删除镜像
-    /// </summary>
-    private async Task<bool> ShouldRemoveImageAsync(string imageName)
+    private static RemovableContainer? ParseContainer(string json, HashSet<string> knownProjects)
     {
-        try
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        var containerName = GetJsonString(root, "Names");
+        if (string.IsNullOrWhiteSpace(containerName))
         {
-            // 检查是否有其他容器使用此镜像
-            var containersUsingImage = await ExecuteCommandWithOutputAsync($"podman ps -a --filter \"ancestor={imageName}\" --format \"{{.Names}}\"");
-            
-            return string.IsNullOrWhiteSpace(containersUsingImage);
+            throw new JsonException("容器列表记录缺少 Names 字段");
         }
-        catch
+
+        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("Labels", out var labelsElement) &&
+            labelsElement.ValueKind == JsonValueKind.Object)
         {
-            return false;
+            foreach (var label in labelsElement.EnumerateObject())
+            {
+                labels[label.Name] = label.Value.GetString() ?? string.Empty;
+            }
         }
+
+        if (!IsDeckOwned(containerName, labels, knownProjects))
+        {
+            return null;
+        }
+
+        var status = GetJsonString(root, "Status") ?? GetJsonString(root, "State") ?? string.Empty;
+        var createdAt = GetJsonString(root, "CreatedAt") ?? string.Empty;
+
+        return new RemovableContainer
+        {
+            Name = ExtractProjectName(containerName),
+            ContainerName = containerName,
+            ImageName = GetJsonString(root, "Image") ?? string.Empty,
+            Status = ParseContainerStatus(status),
+            CreatedTime = ParseCreatedTime(createdAt)
+        };
+    }
+
+    private static string? GetJsonString(JsonElement element, string propertyName)
+    {
+        if (!element.TryGetProperty(propertyName, out var property))
+        {
+            return null;
+        }
+
+        return property.ValueKind switch
+        {
+            JsonValueKind.String => property.GetString(),
+            JsonValueKind.Array when property.GetArrayLength() > 0 && property[0].ValueKind == JsonValueKind.String
+                => property[0].GetString(),
+            JsonValueKind.Number => property.GetRawText(),
+            _ => null
+        };
+    }
+
+    private static bool IsDeckOwned(
+        string containerName,
+        Dictionary<string, string> labels,
+        HashSet<string> knownProjects)
+    {
+        string[] projectLabels =
+        [
+            "deck.project",
+            "com.docker.compose.project",
+            "io.podman.compose.project"
+        ];
+
+        foreach (var labelName in projectLabels)
+        {
+            if (labels.TryGetValue(labelName, out var project) && knownProjects.Contains(project))
+            {
+                return true;
+            }
+        }
+
+        if (knownProjects.Contains(containerName))
+        {
+            return true;
+        }
+
+        return knownProjects.Any(project =>
+            containerName.Equals("deck_" + project, StringComparison.OrdinalIgnoreCase) ||
+            containerName.StartsWith("deck_" + project + "-", StringComparison.OrdinalIgnoreCase) ||
+            containerName.StartsWith(project + "-", StringComparison.OrdinalIgnoreCase) ||
+            containerName.StartsWith(project + "_", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
     /// 执行命令并返回是否成功
     /// </summary>
-    private async Task<bool> ExecuteCommandAsync(string command)
+    private async Task<bool> ExecuteCommandAsync(string arguments)
     {
-        try
+        var result = await _processRunner.RunAsync(_engineCommand, arguments, CancellationToken.None);
+        if (!result.IsSuccess)
         {
-            using var process = new Process();
-            
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                process.StartInfo.FileName = "cmd.exe";
-                process.StartInfo.Arguments = $"/c {command}";
-            }
-            else
-            {
-                process.StartInfo.FileName = "/bin/bash";
-                process.StartInfo.Arguments = $"-c \"{command}\"";
-            }
-
-            process.StartInfo.UseShellExecute = false;
-            process.StartInfo.RedirectStandardOutput = true;
-            process.StartInfo.RedirectStandardError = true;
-
-            process.Start();
-            await process.WaitForExitAsync();
-
-            return process.ExitCode == 0;
+            _logger.LogWarning("引擎命令失败: {Engine} {Arguments}: {Error}",
+                _engineCommand, arguments, result.StandardError);
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to execute command: {Command}", command);
-            return false;
-        }
+
+        return result.IsSuccess;
     }
-
-    /// <summary>
-    /// 执行命令并返回输出
-    /// </summary>
-    private async Task<string> ExecuteCommandWithOutputAsync(string command)
-    {
-        try
-        {
-            using var process = new Process();
-            
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                process.StartInfo.FileName = "cmd.exe";
-                process.StartInfo.Arguments = $"/c {command}";
-            }
-            else
-            {
-                process.StartInfo.FileName = "/bin/bash";
-                process.StartInfo.Arguments = $"-c \"{command}\"";
-            }
-
-            process.StartInfo.UseShellExecute = false;
-            process.StartInfo.RedirectStandardOutput = true;
-            process.StartInfo.RedirectStandardError = true;
-
-            process.Start();
-            var output = await process.StandardOutput.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
-            return process.ExitCode == 0 ? output : string.Empty;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to execute command: {Command}", command);
-            return string.Empty;
-        }
-    }
-
-    #region 辅助方法
 
     /// <summary>
     /// 解析容器状态
     /// </summary>
-    private ContainerStatus ParseContainerStatus(string status)
+    private static ContainerStatus ParseContainerStatus(string status)
     {
-        if (status.Contains("up") || status.Contains("running"))
+        if (status.Contains("up", StringComparison.OrdinalIgnoreCase) ||
+            status.Contains("running", StringComparison.OrdinalIgnoreCase))
             return ContainerStatus.Running;
-        if (status.Contains("exited") || status.Contains("stopped"))
+        if (status.Contains("exited", StringComparison.OrdinalIgnoreCase) ||
+            status.Contains("stopped", StringComparison.OrdinalIgnoreCase))
             return ContainerStatus.Stopped;
-        if (status.Contains("created"))
+        if (status.Contains("created", StringComparison.OrdinalIgnoreCase))
             return ContainerStatus.Created;
-        
+
         return ContainerStatus.Unknown;
     }
 
     /// <summary>
     /// 解析创建时间
     /// </summary>
-    private DateTime ParseCreatedTime(string createdAt)
+    private static DateTime ParseCreatedTime(string createdAt)
     {
         if (string.IsNullOrWhiteSpace(createdAt))
+        {
             return DateTime.MinValue;
+        }
 
         if (DateTime.TryParse(createdAt, out var date))
+        {
             return date;
+        }
+
+        if (long.TryParse(createdAt, out var unixValue))
+        {
+            try
+            {
+                return unixValue > 1_000_000_000_000
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(unixValue / 1_000_000).DateTime
+                    : DateTimeOffset.FromUnixTimeSeconds(unixValue).DateTime;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return DateTime.MinValue;
+            }
+        }
 
         return DateTime.MinValue;
     }
@@ -577,31 +677,23 @@ public class RmCommand
     /// <summary>
     /// 从容器名称提取项目名称
     /// </summary>
-    private string ExtractProjectName(string containerName)
+    private static string ExtractProjectName(string containerName)
     {
-        // 移除时间戳后缀 (如: project-name-20241215)
         var parts = containerName.Split('-');
         if (parts.Length > 1 && parts.Last().All(char.IsDigit) && parts.Last().Length == 8)
         {
             return string.Join("-", parts.Take(parts.Length - 1));
         }
-        
+
         return containerName;
     }
 
-    /// <summary>
-    /// 获取项目前缀
-    /// </summary>
-    private string GetProjectPrefix(string name)
+    private static string GetProjectPrefix(string name)
     {
-        // 提取项目类型前缀
         return name.Split('-').FirstOrDefault() ?? name;
     }
 
-    /// <summary>
-    /// 格式化容器选择显示
-    /// </summary>
-    private string FormatContainerForSelection(RemovableContainer container)
+    private static string FormatContainerForSelection(RemovableContainer container)
     {
         var statusIcon = container.Status switch
         {
@@ -610,22 +702,17 @@ public class RmCommand
             _ => "⚪"
         };
 
-        var timeInfo = container.CreatedTime == DateTime.MinValue ? 
-            "Unknown" : 
-            container.CreatedTime.ToString("MM-dd HH:mm");
+        var timeInfo = container.CreatedTime == DateTime.MinValue
+            ? "Unknown"
+            : container.CreatedTime.ToString("MM-dd HH:mm");
 
         return $"{statusIcon} {container.Name} ({container.Status}, {timeInfo})";
     }
 
-    /// <summary>
-    /// 获取容器描述
-    /// </summary>
-    private string GetContainerDescription(RemovableContainer container)
+    private static string GetContainerDescription(RemovableContainer container)
     {
         return $"容器名: {container.ContainerName}, 镜像: {container.ImageName}";
     }
-
-    #endregion
 }
 
 /// <summary>
