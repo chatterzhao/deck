@@ -127,6 +127,12 @@ code { font-family: var(--mono); color: #a8d3ff; }
   border-radius: 6px; display: flex; justify-content: space-between; gap: 10px;
 }
 
+.notice-banner {
+  margin-top: 12px; padding: 10px 12px;
+  background: #2a2516; border: 1px solid #6b5a2a;
+  border-radius: 6px; display: flex; justify-content: space-between; gap: 10px;
+}
+
 .empty-state {
   margin-top: 40px; padding: 32px;
   background: var(--panel); border: 1px dashed var(--border); border-radius: 10px;
