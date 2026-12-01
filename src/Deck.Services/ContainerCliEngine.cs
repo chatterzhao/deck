@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Microsoft.Extensions.Logging;
@@ -100,7 +99,7 @@ public abstract class ContainerCliEngine : IContainerEngine
                 return null;
             }
 
-            return ParseContainerInfo(output, containerName);
+            return ContainerJsonParser.ParseInspect(output, containerName);
         }
         catch (Exception ex)
         {
@@ -139,7 +138,7 @@ public abstract class ContainerCliEngine : IContainerEngine
                 return new List<ContainerInfo>();
             }
 
-            return ParseContainerList(output);
+            return ContainerJsonParser.ParseList(output);
         }
         catch (Exception ex)
         {
@@ -178,7 +177,7 @@ public abstract class ContainerCliEngine : IContainerEngine
                 return new List<ContainerInfo>();
             }
 
-            return ParseContainerList(output);
+            return ContainerJsonParser.ParseList(output);
         }
         catch (Exception ex)
         {
@@ -501,195 +500,4 @@ public abstract class ContainerCliEngine : IContainerEngine
             };
         }
     }
-
-    #region Private Methods
-
-    private ContainerInfo ParseContainerInfo(string jsonOutput, string containerName)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(jsonOutput);
-            var root = doc.RootElement;
-
-            if (root.GetArrayLength() == 0)
-                throw new InvalidOperationException("No container data found");
-
-            var containerElement = root[0]; // 取第一个容器
-
-            return new ContainerInfo
-            {
-                Id = containerElement.GetProperty("Id").GetString() ?? string.Empty,
-                Name = containerElement.GetProperty("Name").GetString() ?? containerName,
-                Image = containerElement.GetProperty("Image").GetString() ?? string.Empty,
-                Status = ParseContainerStatus(containerElement.GetProperty("State").GetProperty("Status").GetString() ?? "unknown"),
-                Created = containerElement.GetProperty("Created").GetDateTime(),
-                Ports = ParsePorts(containerElement),
-                Labels = ParseLabels(containerElement)
-            };
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to parse container info from JSON: {JsonOutput}", jsonOutput);
-            throw;
-        }
-    }
-
-    private List<ContainerInfo> ParseContainerList(string jsonOutput)
-    {
-        var containers = new List<ContainerInfo>();
-
-        try
-        {
-            using var doc = JsonDocument.Parse(jsonOutput);
-            var root = doc.RootElement;
-
-            foreach (var containerElement in root.EnumerateArray())
-            {
-                var container = new ContainerInfo
-                {
-                    Id = containerElement.GetProperty("Id").GetString() ?? string.Empty,
-                    Name = containerElement.GetProperty("Names")[0].GetString() ?? string.Empty,
-                    Image = containerElement.GetProperty("Image").GetString() ?? string.Empty,
-                    Status = ParseContainerStatus(containerElement.GetProperty("Status").GetString() ?? "unknown"),
-                    Created = DateTimeOffset.FromUnixTimeSeconds(containerElement.GetProperty("CreatedAt").GetInt64()).DateTime,
-                    Ports = ParsePortsFromList(containerElement)
-                };
-
-                containers.Add(container);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to parse container list from JSON: {JsonOutput}", jsonOutput);
-        }
-
-        return containers;
-    }
-
-    private ContainerStatus ParseContainerStatus(string status)
-    {
-        return status.ToLowerInvariant() switch
-        {
-            "running" => ContainerStatus.Running,
-            "exited" => ContainerStatus.Exited,
-            "created" => ContainerStatus.Created,
-            "paused" => ContainerStatus.Paused,
-            "restarting" => ContainerStatus.Restarting,
-            "removing" => ContainerStatus.Removing,
-            "dead" => ContainerStatus.Dead,
-            _ => ContainerStatus.Unknown
-        };
-    }
-
-    private Dictionary<string, string> ParseLabels(JsonElement containerElement)
-    {
-        var labels = new Dictionary<string, string>();
-
-        try
-        {
-            if (containerElement.TryGetProperty("Config", out var configElement) &&
-                configElement.TryGetProperty("Labels", out var labelsElement))
-            {
-                foreach (var property in labelsElement.EnumerateObject())
-                {
-                    labels[property.Name] = property.Value.GetString() ?? string.Empty;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to parse container labels");
-        }
-
-        return labels;
-    }
-
-    private List<PortMapping> ParsePorts(JsonElement containerElement)
-    {
-        var ports = new List<PortMapping>();
-
-        try
-        {
-            if (containerElement.TryGetProperty("NetworkSettings", out var networkSettingsElement) &&
-                networkSettingsElement.TryGetProperty("Ports", out var portsElement))
-            {
-                foreach (var property in portsElement.EnumerateObject())
-                {
-                    var portParts = property.Name.Split('/');
-                    if (portParts.Length >= 2)
-                    {
-                        var portMapping = new PortMapping
-                        {
-                            ContainerPort = int.Parse(portParts[0]),
-                            Protocol = ParseProtocolType(portParts[1]),
-                            HostPorts = new List<int>()
-                        };
-
-                        if (property.Value.ValueKind == JsonValueKind.Array)
-                        {
-                            foreach (var hostPortElement in property.Value.EnumerateArray())
-                            {
-                                if (hostPortElement.TryGetProperty("HostPort", out var hostPortProperty) &&
-                                    int.TryParse(hostPortProperty.GetString(), out var hostPort))
-                                {
-                                    portMapping.HostPorts.Add(hostPort);
-                                }
-                            }
-                        }
-
-                        ports.Add(portMapping);
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to parse container ports");
-        }
-
-        return ports;
-    }
-
-    private List<PortMapping> ParsePortsFromList(JsonElement containerElement)
-    {
-        var ports = new List<PortMapping>();
-
-        try
-        {
-            if (containerElement.TryGetProperty("Ports", out var portsElement))
-            {
-                foreach (var portElement in portsElement.EnumerateArray())
-                {
-                    var portMapping = new PortMapping
-                    {
-                        ContainerPort = portElement.GetProperty("container_port").GetInt32(),
-                        Protocol = ParseProtocolType(portElement.GetProperty("protocol").GetString() ?? "tcp"),
-                        HostIp = portElement.GetProperty("host_ip").GetString(),
-                        HostPort = portElement.GetProperty("host_port").GetInt32()
-                    };
-
-                    ports.Add(portMapping);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to parse container ports from list");
-        }
-
-        return ports;
-    }
-
-    private DeckProtocolType ParseProtocolType(string protocolString)
-    {
-        return protocolString.ToLowerInvariant() switch
-        {
-            "tcp" => DeckProtocolType.TCP,
-            "udp" => DeckProtocolType.UDP,
-            "sctp" => DeckProtocolType.SCTP,
-            _ => DeckProtocolType.TCP
-        };
-    }
-
-    #endregion
 }
