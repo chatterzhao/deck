@@ -8,6 +8,8 @@ import {
   buildLifecycleArgs,
   buildPsArgs,
   buildStartArgs,
+  buildTemplatesConfigArgs,
+  buildTemplatesUpdateArgs,
 } from "./commands";
 
 describe("desktop Deck command construction", () => {
@@ -49,5 +51,10 @@ describe("desktop Deck command construction", () => {
     expect(buildCustomCreateArgs("my-node", "nodejs-default")).toEqual([
       "custom", "create", "my-node", "nodejs-default",
     ]);
+  });
+
+  it("builds template repository inspection and sync commands", () => {
+    expect(buildTemplatesConfigArgs()).toEqual(["templates", "config"]);
+    expect(buildTemplatesUpdateArgs()).toEqual(["templates", "update"]);
   });
 });

@@ -49,3 +49,13 @@ export function buildImagesInfoArgs(name: string): string[] {
 export function buildCustomEditArgs(name: string): string[] {
   return ["custom", "edit", name];
 }
+
+/** 从配置的模板仓库重新同步模板；这是 Deck 自动拉取官方配置文件的方式。 */
+export function buildTemplatesUpdateArgs(): string[] {
+  return ["templates", "update"];
+}
+
+/** 展示当前模板仓库、分支与同步策略。 */
+export function buildTemplatesConfigArgs(): string[] {
+  return ["templates", "config"];
+}

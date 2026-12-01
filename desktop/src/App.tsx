@@ -4,7 +4,7 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import TerminalPanel from "./TerminalPanel";
 import VersionPanel from "./VersionPanel";
 import PublishPanel from "./PublishPanel";
-import { FileEditor, FileList, LayerSection, ResourceCard, TerminalHint } from "./components";
+import { FileEditor, FileList, LayerSection, ResourceCard, TerminalHint, TemplateSourcePanel, ValueStrip } from "./components";
 import {
   buildCustomCreateArgs,
   buildCustomEditArgs,
@@ -18,12 +18,18 @@ import {
 import {
   buildGitHint,
   buildTemplateOverrideHint,
+  deckValuePoints,
+  OFFICIAL_TEMPLATE_REPOSITORY,
+  isValidRepository,
+  repositoryLabel,
   resolveUpstream,
   tagsOf,
   type Layer,
   type Resource,
   type Snapshot,
+  type TemplateSource,
 } from "./domain";
+import { buildTemplatesConfigArgs, buildTemplatesUpdateArgs } from "./commands";
 
 type DeckInfo = { path: string; version: string };
 type DesktopSettings = {
@@ -64,6 +70,9 @@ export default function App() {
   const [fileDirty, setFileDirty] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [createName, setCreateName] = useState("");
+  const [repoInput, setRepoInput] = useState("");
+  const [branchInput, setBranchInput] = useState("main");
+  const [sourceBusy, setSourceBusy] = useState(false);
   const operationRef = useRef<string | null>(null);
   const operationChannels = useRef(new Set<Channel<OperationMessage>>());
   const terminalWriters = useRef(new Map<string, (command: string) => void>());
@@ -151,6 +160,8 @@ export default function App() {
       if (rootInfo.hasDeck) {
         const snapshot = await invoke<Snapshot>("scan_project", { root: path });
         setProject(snapshot);
+        setRepoInput(snapshot.templateSource.repository);
+        setBranchInput(snapshot.templateSource.branch);
         setNotice(null);
         void rememberProject(path);
         const id = crypto.randomUUID();
@@ -160,13 +171,31 @@ export default function App() {
       }
 
       const shouldStart = await confirm(
-        "当前根目录尚无 .deck 配置。将自动打开终端并执行 deck start，按交互提示完成初始化；完成后点击“刷新”加载配置。现在继续吗？",
+        "当前根目录尚无 .deck 配置。Deck 将从官方模板仓库自动拉取模板并引导你选择环境（等价于 deck start）。完成后点击“刷新”加载配置。现在继续吗？",
         { kind: "info", okLabel: "确定", cancelLabel: "取消" },
       );
       if (!shouldStart) return;
 
-      setProject({ root: path, templates: [], custom: [], images: [] });
-      setNotice("尚未检测到 .deck 配置：请在终端完成 deck start 后点击“刷新”。");
+      setProject({
+        root: path,
+        templates: [],
+        custom: [],
+        images: [],
+        customTracked: false,
+        hasVcs: rootInfo.hasVcs,
+        templateSource: {
+          repository: OFFICIAL_TEMPLATE_REPOSITORY,
+          branch: "main",
+          cacheTtl: "24h",
+          autoUpdate: true,
+          official: true,
+          configured: false,
+          custom: false,
+        },
+      });
+      setRepoInput(OFFICIAL_TEMPLATE_REPOSITORY);
+      setBranchInput("main");
+      setNotice("正在从模板仓库初始化：请在下方终端完成 deck start 的提示，然后点击“刷新”。");
       void rememberProject(path);
       const id = crypto.randomUUID();
       setTabs([{ id, label: "deck start", cwd: path, command: `${shellQuote(deck?.path ?? "deck")} start\r` }]);
@@ -221,6 +250,36 @@ export default function App() {
       operationRef.current = null;
       setLines((current) => [...current, { id: "current", stream: "stderr", text: String(error) }]);
       setBusy(false);
+    }
+  };
+
+  /** 同步模板仓库：Deck 从 config.json 指定的仓库拉取最新模板覆盖本地。 */
+  const syncTemplates = () => {
+    void run(buildTemplatesUpdateArgs());
+  };
+
+  /** 切换模板仓库；只改 remoteTemplates，registry 等其他配置保持不动。 */
+  const switchRepository = async () => {
+    if (!project) return;
+    const repository = repoInput.trim();
+    if (!isValidRepository(repository)) {
+      setProjectError("仓库地址无效：仅支持 http://、https://、git@ 或 ssh:// 开头的 git 地址。");
+      return;
+    }
+    setSourceBusy(true);
+    try {
+      const source = await invoke<TemplateSource>("save_template_source", {
+        root: project.root,
+        repository,
+        branch: branchInput.trim() || "main",
+      });
+      setProject((current) => current ? { ...current, templateSource: source } : current);
+      setNotice("模板仓库已切换。点击「同步模板」从新仓库拉取配置。");
+      setProjectError(null);
+    } catch (error) {
+      setProjectError(String(error));
+    } finally {
+      setSourceBusy(false);
     }
   };
 
@@ -385,12 +444,28 @@ export default function App() {
 
         {!project ? (
           <div className="empty-state">
-            <h2>打开需要容器管理的项目</h2>
-            <p>请选择项目根目录然后点打开按钮。比如项目 demo，你的项目路径是 path/to/demo/README.md，你要选 demo 目录。</p>
+            <h2>从一个项目开始管理容器环境</h2>
+            <p>Deck 把容器配置（Dockerfile / Compose / .env）放进 git 仓库管理，按模板 → 自定义 → 构建快照三层组织，可复现、可迁移、不锁死在具体项目。</p>
+            <p className="muted">选择项目根目录（含 .git 的那一层，例如 path/to/demo 而不是它的 README.md）。首次打开会自动引导从官方模板仓库初始化。</p>
             <button className="primary" onClick={() => void chooseProject()}>打开项目</button>
           </div>
         ) : (
           <div className="workbench">
+            <TemplateSourcePanel
+              source={project.templateSource}
+              repoInput={repoInput}
+              branchInput={branchInput}
+              busy={busy}
+              sourceBusy={sourceBusy}
+              onRepoInput={setRepoInput}
+              onBranchInput={setBranchInput}
+              onSync={syncTemplates}
+              onConfig={() => void run(buildTemplatesConfigArgs())}
+              onSwitch={() => void switchRepository()}
+            />
+
+            <ValueStrip points={deckValuePoints(project)} />
+
             <div className="workbench-intro">
               <div><strong>{project.root}</strong><p>按「运行实例 → 可编辑配置 → 上游模板」的顺序查看。点击条目展开文件与操作。</p></div>
               <div className="intro-actions">

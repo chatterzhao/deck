@@ -303,8 +303,36 @@ code { font-family: var(--mono); color: #a8d3ff; }
 .publish-grid input, .publish-grid select { width: 100%; }
 .publish-panel > button { width: 100%; }
 
+/* 模板仓库面板：Deck 的核心价值入口 */
+.source-panel { border-color: #2b4d7d; background: linear-gradient(135deg, #101d33, #0d1628); }
+.source-panel .panel-heading h2 { font-size: 19px; }
+.source-official { color: var(--ok); border-color: #256b45; }
+.source-custom { color: var(--warn); border-color: #7a5a1e; }
+.source-current {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px; margin: 16px 0;
+}
+.source-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.source-label { color: var(--muted); font-size: 12px; }
+.source-field strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-field code { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.source-switch { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.source-switch summary { cursor: pointer; color: var(--accent); }
+.source-switch-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 10px; }
+.source-switch-form label { flex: 1; min-width: 220px; color: var(--muted); font-size: 12px; }
+.source-switch-form label:nth-child(2) { flex: 0 0 140px; min-width: 120px; }
+.source-switch-form input { display: block; width: 100%; margin-top: 4px; }
+
+/* 价值说明：把 Deck 是什么、能做什么讲清楚 */
+.value-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.value-card { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 14px; }
+.value-card h3 { margin: 0 0 8px; color: var(--accent); font-size: 14px; }
+.value-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
 @media (max-width: 1000px) {
   .detail-grid { grid-template-columns: 1fr; }
   .terminal-hint { grid-template-columns: 1fr; }
   .app-shell { grid-template-columns: 150px minmax(0, 1fr); }
+  .value-strip { grid-template-columns: 1fr; }
 }

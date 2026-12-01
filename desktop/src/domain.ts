@@ -22,13 +22,72 @@ export type Resource = {
   tags: string[];
 };
 
+/** 模板仓库是 Deck 的核心：配置来自 git 仓库，而不是锁死在某个项目或工具里。 */
+export type TemplateSource = {
+  repository: string;
+  branch: string;
+  cacheTtl: string;
+  autoUpdate: boolean;
+  official: boolean;
+  configured: boolean;
+  custom: boolean;
+};
+
 export type Snapshot = {
   root: string;
   config?: unknown;
+  templateSource: TemplateSource;
   templates: Resource[];
   custom: Resource[];
   images: Resource[];
+  customTracked: boolean;
+  hasVcs: boolean;
 };
+
+export const OFFICIAL_TEMPLATE_REPOSITORY = "https://gitee.com/zhaoquan/deck.git";
+
+/** 从一个仓库地址得到易读的展示名，便于用户在切换仓库时核对。 */
+export function repositoryLabel(repository: string): string {
+  const trimmed = repository.trim().replace(/\.git$/, "");
+  const scpStyle = trimmed.match(/^git@[^:]+:(.+)$/);
+  const path = scpStyle ? scpStyle[1] : trimmed.replace(/^[a-z]+:\/\//i, "");
+  return path.split("/").filter(Boolean).slice(-2).join("/") || trimmed;
+}
+
+/** 前端也做一次校验，避免把明显错误的地址发给后端。 */
+export function isValidRepository(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512 || /[\r\n\0]/.test(trimmed)) return false;
+  return /^(https?:\/\/|git@|ssh:\/\/)/i.test(trimmed);
+}
+
+/** Deck 的价值主张：配置在 git 中管理、可迁移、来自可替换的仓库。 */
+export type ValuePoint = {
+  title: string;
+  detail: string;
+};
+
+export function deckValuePoints(snapshot: Snapshot): ValuePoint[] {
+  const source = snapshot.templateSource;
+  return [
+    {
+      title: source.official ? "官方模板仓库" : "自有模板仓库",
+      detail: source.official
+        ? `当前使用 Deck 官方仓库（${repositoryLabel(source.repository)}）。模板每次 start 都会从仓库同步，不在本地固化。`
+        : `配置来自你的仓库 ${repositoryLabel(source.repository)}（${source.branch}）。团队改配置就是改 git，与 Deck 工具解耦。`,
+    },
+    {
+      title: snapshot.customTracked ? "配置由项目 git 管理" : "配置尚未纳入 git",
+      detail: snapshot.customTracked
+        ? ".deck/custom 参与项目版本控制，可查看变更、提交、推送；镜像快照与配置一一对应。"
+        : ".deck/custom 未纳入 git。建议提交到项目仓库，才能让团队复用并追溯环境配置。",
+    },
+    {
+      title: "不锁死在具体项目",
+      detail: `同一套配置不锁死在单个项目：模板仓库可被多个项目共用，当前已管理 ${snapshot.templates.length} 个模板、${snapshot.custom.length} 套项目配置、${snapshot.images.length} 份构建快照。`,
+    },
+  ];
+}
 
 export type Upstream = {
   customName: string | null;

@@ -60,9 +60,100 @@ struct ResourceInfo {
 struct ProjectSnapshot {
     root: String,
     config: Option<serde_json::Value>,
+    /// Deck 的核心：模板配置的来源仓库。桌面端把它提升为一等公民展示。
+    template_source: TemplateSourceInfo,
     templates: Vec<ResourceInfo>,
     custom: Vec<ResourceInfo>,
     images: Vec<ResourceInfo>,
+    /// custom 配置是否纳入项目版本控制（Deck 的价值主张之一）。
+    custom_tracked: bool,
+    /// 项目是否有可用的版本控制根目录。
+    has_vcs: bool,
+}
+
+/// 与 CLI 的 DeckConfig.RemoteTemplates 对应的桌面端只读视图。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplateSourceInfo {
+    /// 仓库地址（HTTP(S) 或 SSH）。
+    repository: String,
+    branch: String,
+    cache_ttl: String,
+    auto_update: bool,
+    /// 是否指向 Deck 官方模板仓库。
+    official: bool,
+    /// config.json 是否存在；缺省时展示 CLI 默认值。
+    configured: bool,
+    /// 仓库地址是否是用户自定义（非官方）。
+    custom: bool,
+}
+
+/// 与 CLI 默认值保持一致：gitee 官方仓库 / main / 24h / 自动更新。
+const OFFICIAL_REPOSITORIES: &[&str] = &[
+    "https://gitee.com/zhaoquan/deck.git",
+    "https://github.com/chatterzhao/deck.git",
+    "git@gitee.com:zhaoquan/deck.git",
+    "git@github.com:chatterzhao/deck.git",
+];
+const DEFAULT_REPOSITORY: &str = "https://gitee.com/zhaoquan/deck.git";
+const DEFAULT_BRANCH: &str = "main";
+const DEFAULT_CACHE_TTL: &str = "24h";
+
+/// 从 config.json 解析 remoteTemplates；值缺失时回退到 CLI 默认，保持前端只处理一种形状。
+fn parse_template_source(root: &Path) -> TemplateSourceInfo {
+    let config_path = root.join(".deck").join("config.json");
+    let text = fs::read_to_string(&config_path).ok();
+    let value: Option<serde_json::Value> = text.as_deref().and_then(|raw| serde_json::from_str(raw).ok());
+
+    let repository = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("repository")?.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(DEFAULT_REPOSITORY)
+        .to_string();
+    let branch = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("branch")?.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(DEFAULT_BRANCH)
+        .to_string();
+    let cache_ttl = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("cacheTtl")?.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(DEFAULT_CACHE_TTL)
+        .to_string();
+    let auto_update = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("autoUpdate")?.as_bool())
+        .unwrap_or(true);
+
+    let normalized = repository.trim_end_matches(".git").to_lowercase();
+    let official = OFFICIAL_REPOSITORIES
+        .iter()
+        .any(|candidate| candidate.trim_end_matches(".git").to_lowercase() == normalized);
+
+    TemplateSourceInfo {
+        repository,
+        branch,
+        cache_ttl,
+        auto_update,
+        official,
+        configured: value.is_some(),
+        custom: !official,
+    }
+}
+
+/// 判断 git 是否跟踪了 .deck/custom（Deck 的价值主张：配置以 git 管理，而非锁死在工具内）。
+fn custom_is_tracked(root: &Path) -> bool {
+    let output = Command::new("git")
+        .args(["check-ignore", "-q", ".deck/custom"])
+        .current_dir(root)
+        .output();
+    match output {
+        Ok(result) => !result.status.success(),
+        Err(_) => false,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -140,6 +231,7 @@ pub fn run() {
             save_settings,
             scan_project,
             inspect_project_root,
+            save_template_source,
             read_config_file,
             write_config_file,
             git_custom_status,
@@ -256,13 +348,70 @@ fn scan_project(root: String) -> Result<ProjectSnapshot, String> {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
 
+    let custom_tracked = custom_is_tracked(&root_path);
+    let has_vcs = root_path.join(".git").is_dir()
+        || root_path.join(".hg").is_dir()
+        || root_path.join(".svn").is_dir();
+
     Ok(ProjectSnapshot {
+        template_source: parse_template_source(&root_path),
         root,
         templates: scan_resources(&deck_dir.join("templates"), "template"),
         custom: scan_resources(&deck_dir.join("custom"), "custom"),
         images: scan_resources(&deck_dir.join("images"), "image"),
         config,
+        custom_tracked,
+        has_vcs,
     })
+}
+
+/// 受控地切换模板仓库：只改 .deck/config.json 的 remoteTemplates.repository/branch，
+/// 保留 registry 等其余字段。仓库地址必须是常见 git URL，防止写入任意内容。
+#[tauri::command]
+fn save_template_source(root: String, repository: String, branch: String) -> Result<TemplateSourceInfo, String> {
+    let root_path = PathBuf::from(&root);
+    let config_path = root_path.join(".deck").join("config.json");
+    if !config_path.is_file() {
+        return Err("项目尚未初始化 .deck/config.json，请先运行 deck start。".to_string());
+    }
+
+    let repository = repository.trim().to_string();
+    if !is_valid_repository(&repository) {
+        return Err("仓库地址无效：仅支持 http://、https://、git@ 或 ssh:// 开头的 git 仓库地址。".to_string());
+    }
+    let branch = branch.trim().to_string();
+    if !is_simple_name(&branch) && !branch.contains('/') {
+        return Err("分支名无效。".to_string());
+    }
+    if branch.contains("..") || branch.contains('\0') || branch.trim() != branch {
+        return Err("分支名无效。".to_string());
+    }
+
+    let text = fs::read_to_string(&config_path).map_err(|error| format!("读取配置失败: {error}"))?;
+    let mut config: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| format!("配置不是合法 JSON: {error}"))?;
+    let remote = config
+        .as_object_mut()
+        .ok_or("config.json 顶层必须是对象")?
+        .entry("remoteTemplates")
+        .or_insert_with(|| serde_json::json!({}));
+    let remote = remote.as_object_mut().ok_or("remoteTemplates 必须是对象")?;
+    remote.insert("repository".to_string(), serde_json::Value::String(repository));
+    remote.insert("branch".to_string(), serde_json::Value::String(branch));
+
+    let pretty = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
+    fs::write(&config_path, pretty).map_err(|error| format!("保存配置失败: {error}"))?;
+    Ok(parse_template_source(&root_path))
+}
+
+fn is_valid_repository(value: &str) -> bool {
+    if value.is_empty() || value.len() > 512 || value.contains('\n') || value.contains('\r') || value.contains('\0') {
+        return false;
+    }
+    value.starts_with("http://")
+        || value.starts_with("https://")
+        || value.starts_with("git@")
+        || value.starts_with("ssh://")
 }
 
 /// 检查所选目录是否是项目根目录：
@@ -846,6 +995,83 @@ mod tests {
         assert!(write_config_file(root_text.clone(), "images".into(), "demo".into(), ".env".into(), "x".into()).is_err());
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parse_template_source_defaults_to_official_repository() {
+        let root = std::env::temp_dir().join(format!("deck-source-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".deck")).unwrap();
+
+        let source = parse_template_source(&root);
+        assert_eq!(source.repository, DEFAULT_REPOSITORY);
+        assert_eq!(source.branch, "main");
+        assert!(source.official);
+        assert!(!source.configured);
+        assert!(!source.custom);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parse_template_source_recognizes_custom_repository() {
+        let root = std::env::temp_dir().join(format!("deck-source-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".deck")).unwrap();
+        fs::write(
+            root.join(".deck").join("config.json"),
+            r#"{"remoteTemplates":{"repository":"https://gitee.com/my-team/env-templates.git","branch":"prod","cacheTtl":"12h","autoUpdate":false},"registry":{"preferredMirror":"x"}}"#,
+        )
+        .unwrap();
+
+        let source = parse_template_source(&root);
+        assert_eq!(source.repository, "https://gitee.com/my-team/env-templates.git");
+        assert_eq!(source.branch, "prod");
+        assert_eq!(source.cache_ttl, "12h");
+        assert!(!source.auto_update);
+        assert!(source.custom);
+        assert!(!source.official);
+        assert!(source.configured);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn save_template_source_preserves_other_config_fields() {
+        let root = std::env::temp_dir().join(format!("deck-source-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".deck")).unwrap();
+        fs::write(
+            root.join(".deck").join("config.json"),
+            r#"{"remoteTemplates":{"repository":"old","branch":"main"},"registry":{"preferredMirror":"docker.m.daocloud.io"}}"#,
+        )
+        .unwrap();
+
+        let root_text = root.to_string_lossy().to_string();
+        let updated = save_template_source(
+            root_text.clone(),
+            "  https://gitee.com/my-team/env.git  ".into(),
+            "release/1.0".into(),
+        )
+        .unwrap();
+        assert_eq!(updated.repository, "https://gitee.com/my-team/env.git");
+        assert_eq!(updated.branch, "release/1.0");
+        assert!(updated.custom);
+
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(".deck").join("config.json")).unwrap()).unwrap();
+        assert_eq!(saved["registry"]["preferredMirror"], "docker.m.daocloud.io");
+
+        assert!(save_template_source(root_text, "not a url".into(), "main".into()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn repository_url_validation_accepts_git_transports_only() {
+        assert!(is_valid_repository("https://gitee.com/a/b.git"));
+        assert!(is_valid_repository("http://example.com/b.git"));
+        assert!(is_valid_repository("git@gitee.com:a/b.git"));
+        assert!(is_valid_repository("ssh://git@example.com/a/b.git"));
+        assert!(!is_valid_repository("rm -rf /"));
+        assert!(!is_valid_repository(""));
+        assert!(!is_valid_repository("https://a/b\nmalicious"));
     }
 
     #[test]
