@@ -37,7 +37,35 @@ build/output/
 dist/
 build/
 
-# 本地 shell 脚本不入库：入仓的是 xxx.sh.example，
-# 开发者复制成 xxx.sh 后在本机填写账号相关配置。
+# 本地 shell 脚本 / 签名配置不入库：入仓的是 xxx.example，
+# 开发者复制到本机后填写账号相关配置。
 *.sh
 !*.sh.example
+*.entitlements
+!*.entitlements.example
+*.provisionprofile
+*.p8
+*.p12
+
+# 依赖与产物
+node_modules/
+release/
+outputs/
+logs/
+*.log
+.cache/
+*.db
+*.sqlite
+*.sqlite3
+.media-cache/
+.thumbnails/
+
+# 本地环境变量（保留 .env.example）
+.env
+.env.*
+!.env.example
+
+# OS / 编辑器
+Thumbs.db
+.idea/
+*.orig

@@ -86,9 +86,13 @@ else
     exit 1
 fi
 
-# 清理并创建分发目录（默认清理）
-echo "🧹 清理分发目录..."
-rm -rf "$DIST_SUBDIR"
+# 清理并创建分发目录（默认清理；大包脚本串行产出多种格式时用 --no-clean 保留）
+if [[ "${DECK_KEEP_DIST:-0}" == "1" ]]; then
+    echo "ℹ️  保留已有分发目录（DECK_KEEP_DIST=1）"
+else
+    echo "🧹 清理分发目录..."
+    rm -rf "$DIST_SUBDIR"
+fi
 mkdir -p "$DIST_SUBDIR"
 
 # 重新构建以确保使用正确的编译模式

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Mac App Store 包（脱敏模板）：把 Tauri 产出的 .app 签成沙盒版，再用 productbuild 出 PKG。
+# 用法：cp 本文件为 scripts/macos-sign-mas.sh 后填 scripts/macos/.env，再：
+#   ./scripts/macos-sign-mas.sh <path/to/Deck.app> <version>
+# 不做公证（App Store 由 Apple 审核处理）；不上传任何东西。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+ENV_FILE="scripts/macos/.env"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+
+log() { printf '%s\n' "$*"; }
+die() { printf '❌ %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"; }
+
+APP="${1:-}"
+VERSION="${2:-}"
+[ -n "$APP" ] && [ -d "$APP" ] || die "用法: $0 <path/to/Deck.app> <version>"
+[ -n "$VERSION" ] || die "缺少版本号"
+
+need codesign
+need ditto
+need plutil
+need productbuild
+need pkgutil
+need security
+need python3
+
+APP_ID="${DECK_MAS_APP_ID:-$(python3 -c 'import json;print(json.load(open("desktop/src-tauri/tauri.conf.json"))["identifier"])' 2>/dev/null || true)}"
+TEAM_ID="${DECK_MAS_TEAM_ID:-}"
+INSTALLER_ID="${DECK_MAS_INSTALLER_ID:-}"
+PROFILE_PATH="${DECK_MAS_PROFILE_PATH:-}"
+BUILD="${DECK_MAS_BUILD:-$VERSION}"
+
+[ -n "$APP_ID" ] || die "读不到 bundle id：请填 DECK_MAS_APP_ID"
+if [ -z "$TEAM_ID" ]; then
+    TEAM_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*Apple Distribution: [^"]* (\([A-Z0-9]*\)).*/\1/p' | head -1 || true)"
+fi
+[ -n "$TEAM_ID" ] || die "找不到 Team ID：请填 DECK_MAS_TEAM_ID"
+if [ -z "$INSTALLER_ID" ]; then
+    INSTALLER_ID="$(security find-identity -v 2>/dev/null | sed -n 's/.*"\(3rd Party Mac Developer Installer: [^"]*\)".*/\1/p' | head -1 || true)"
+fi
+[ -n "$INSTALLER_ID" ] || die "找不到 3rd Party Mac Developer Installer 证书"
+DIST_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Distribution: [^"]*\)".*/\1/p' | head -1 || true)"
+[ -n "$DIST_ID" ] || die "找不到 Apple Distribution 证书"
+
+STAGE="build/mas-stage"
+OUT="dist/macos/mas/deck-v${VERSION}-mas.pkg"
+rm -rf "$STAGE"
+mkdir -p "$STAGE/Applications" "$(dirname "$OUT")"
+STAGED_APP="$STAGE/Applications/Deck.app"
+ditto "$APP" "$STAGED_APP"
+
+if [ -n "$BUILD" ]; then
+    plutil -replace CFBundleVersion -string "$BUILD" "$STAGED_APP/Contents/Info.plist"
+fi
+
+if [ -n "$PROFILE_PATH" ] && [ -f "$PROFILE_PATH" ]; then
+    cp "$PROFILE_PATH" "$STAGED_APP/Contents/embedded.provisionprofile"
+else
+    log "⚠️  未嵌入 provisioning profile：上传前必须用 asc profiles download 放一份并填 DECK_MAS_PROFILE_PATH"
+fi
+
+TMP="$(mktemp -d /tmp/deck-mas.XXXXXX)"
+trap 'rm -rf "$TMP"' EXIT
+cat > "$TMP/mas.entitlements" <<X
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key><true/>
+    <key>com.apple.security.network.client</key><true/>
+    <key>com.apple.security.network.server</key><true/>
+    <key>com.apple.security.files.user-selected.read-write</key><true/>
+    <key>com.apple.application-identifier</key><string>${TEAM_ID}.${APP_ID}</string>
+    <key>com.apple.developer.team-identifier</key><string>${TEAM_ID}</string>
+</dict>
+</plist>
+X
+
+log "== 由内向外签名: $DIST_ID =="
+codesign --remove-signature "$STAGED_APP" 2>/dev/null || true
+while IFS= read -r -d '' f; do
+    if file "$f" | grep -q 'Mach-O'; then
+        codesign --force --sign "$DIST_ID" --entitlements "$TMP/mas.entitlements" \
+            --timestamp --options runtime "$f" 2>/dev/null || true
+    fi
+done < <(find "$STAGED_APP/Contents" -type f \( -perm -u+x -o -name '*.dylib' \) -print0)
+codesign --force --sign "$DIST_ID" --entitlements "$TMP/mas.entitlements" \
+    --timestamp --options runtime "$STAGED_APP"
+codesign --verify --deep --strict "$STAGED_APP"
+
+log "== productbuild: $OUT =="
+productbuild --component "$STAGED_APP" /Applications \
+    --identifier "$APP_ID" --version "$VERSION" --sign "$INSTALLER_ID" "$OUT"
+pkgutil --check-signature "$OUT" | tail -n 6
+log "✅ Mac App Store PKG 已生成: $OUT"
