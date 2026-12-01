@@ -174,8 +174,122 @@ CLI 不重新实现 UI 逻辑，只补齐确实缺失的命令：
 - 不让桌面端自行拼 git 命令操作仓库：统一走 CLI，保持单一事实来源。
 - 不把凭据、token、绝对路径以外的敏感信息写进 `template-usage.json`。
 
-## 10. 与既有文档的关系
+## 10. 现状审计：原有设计达标到什么程度（2026-12-01 代码核查）
+
+结论：**领域主链达标，缺三块；桌面端的主要责任是把已有逻辑可视化，而非重写逻辑。**
+
+### 10.1 已达标的部分（不要改）
+
+| 能力 | 代码依据 | 判定 |
+|---|---|---|
+| templates → custom 是复制而非引用 | `DirectoryManagementService.CreateCustomFromTemplateAsync`（678-712）整目录复制并改 PROJECT_NAME | 达标 |
+| custom → images 是复制快照 | `CreateImageFromCustomAsync`（717+）整目录复制 | 达标 |
+| images 记录来源 custom | `ImageMetadata.SourceConfig`；`ThreeLayerWorkflowService` 152/472 行写入 | 达标 |
+| images 只读保护 | `ImagePermissionService` 明确"构建快照不可改"；`write_config_file` 只允许 custom | 达标 |
+| 容器名与 image 关联 | `ContainerName = deck_<imageName>`（ThreeLayerWorkflowService 177/191） | 达标 |
+| 模板每次 start 覆盖 | `RemoteTemplatesService.PerformGitSyncAsync` 临时 clone → 复制 → 删临时目录 | 达标 |
+| 官方仓库只读语义 | 仓库地址默认官方，用户可换自有；templates 层不可编辑 | 达标 |
+
+### 10.2 缺口一：custom 不能脱离模板独立创建（用户明确要求）
+
+`CustomCommand.ExecuteCreateAsync`（85-92 行）第一件事是取模板列表，
+模板为空直接报"请先运行 deck templates update 同步模板"并返回 false。
+**没有"直接在 custom 建一份同类格式配置、与模板无关"的路径。**
+用户要求补这个能力：手写 Dockerfile/compose/.env 建 custom，不依赖任何模板。
+
+### 10.3 缺口二：images 没有记录"哪个项目"（用户明确要求）
+
+`ImageMetadata` 字段只有 ImageName / CreatedAt / CreatedBy / SourceConfig / BuildStatus /
+LastStarted / ContainerName / RuntimeVariables。
+`SourceConfig` 的值来自 `GetCustomConfigPath`，即 `<cwd>/.deck/custom/<name>`，
+其中 cwd 是当前工作目录。所以"项目"信息**隐含在路径里，没有独立字段**；
+且 `SaveImageMetadataAsync` 用 `Directory.GetCurrentDirectory()` 重新拼路径，
+换目录运行时会错位。用户要求显式记录项目绝对路径，需要给 ImageMetadata 加
+`ProjectRoot` 字段并写入时固化。
+
+### 10.4 缺口三：没有漂移检测（用户明确要求）
+
+全代码库无 custom vs images 的逐文件对比实现。`ImagePermissionService` 只做静态保护提示，
+不做运行时差异检测。需要新增 `deck templates drift` 或同类命令。
+
+### 10.5 结论：-logic 与 -UI 的分工
+
+- **逻辑要改**：10.2 / 10.3 / 10.4 三处是真实缺口，必须在 CLI 层补齐，桌面端不能伪造。
+- **UI/UX 要重做**：把已达标的主链（10.1）用图形表达出来，让用户一眼看懂"复制、只读、快照、一一对应"。
+- **不要改**：主链的复制语义、单向性、只读边界——这些本来就对。
+
+## 11. 用户描述的流程逐条对照
+
+用户原话流程：templates（gitee 仓库维护）→ 复制为 custom（可编辑，一个模板可复制无数份，
+无模板时可直接建 custom 不依赖模板）→ 选某个 custom + 选某个项目构建 → 复制到 images 并记录
+项目（不可编辑）→ 拉起 container。
+
+| 用户描述 | 判定 | 说明 |
+|---|---|---|
+| templates 来源于仓库维护 | 对 | 官方 gitee 默认，可换自有 |
+| 复制为 custom，一个模板可复制无数份 | 对 | 复制语义，`GenerateUniqueCustomName` 支持 |
+| 无模板时可直接建 custom，不依赖模板 | **对，但当前代码不支持** | 见 10.2，需补 CLI 能力 |
+| 选某个 custom + 选某个项目构建 | 部分对 | CLI 是"在某个项目 cwd 下选 custom"，没有跨项目选择；桌面端要显式化项目上下文 |
+| 复制到 images，不可编辑 | 对 | 见 10.1 |
+| images 记录是哪个项目用 | **对，但当前只是隐含** | 见 10.3，需加 ProjectRoot 字段 |
+| 拉起 container | 对 | `deck_<imageName>` |
+
+**唯一需要纠正的表述**：images 里复制的是 **custom 的配置**，不是"模板"。用户原话
+"进行容器构建模板会复制到 images 目录"容易让人误以为模板直接进 images，实际链路是
+templates →(复制)→ custom →(复制)→ images。界面必须把中间那一跳画出来。
+
+## 12. 桌面端如何让三层一眼可见（UX 契约）
+
+图比文字更能表达"复制"和"只读"。主工作区固定为一条**横向管道**，四个阶段从左到右，
+用户视线自然跟随数据流：
+
+```
+[1 模板仓库]  ──复制──▶  [2 Custom]  ──构建──▶  [3 Images 快照]  ──启动──▶  [4 容器]
+   只读徽章                可编辑徽章        只读徽章 + 项目名        运行中徽章
+```
+
+### 12.1 每阶段的视觉语言
+
+- **颜色编码**：templates 冷色（蓝，只读）、custom 暖绿（可编辑）、images 琥珀（快照）、容器紫（运行）。
+  与 `docs/desktop/product-design.md` 前附的单向数据流图一致，全应用统一。
+- **箭头即动作**：箭头本身是按钮。点 `复制` 触发"使用模板"；点 `构建` 触发 images 生成；
+  点 `启动` 拉容器。用户不需要找菜单。
+- **只读的视觉暗示**：templates 和 images 卡片无编辑图标、文件区只有"查看"；
+  custom 卡片有明显"编辑/保存/git"工具条。徽章文字直接写"只读/可编辑"。
+- **血缘连线**：每张 custom 卡片顶部显示"来自 <模板名>"；每张 images 卡片显示
+  "来自 <custom> · 项目 <绝对路径>"；容器卡片显示"来自 <image 快照>"。
+  链路断了（源被删）用红色文字标"来源缺失"。
+
+### 12.2 关键交互的落点
+
+- **模板列表**：按名称排序，默认全部折叠；展开显示 Dockerfile / compose.yaml / .env / deck-template.json；
+  每个文件可点开阅读（官方）或编辑（自有仓库的模板文件，改的是上游）。
+  模板名右侧常驻「使用」按钮 → 弹目录选择 + 命名 → 复制成 custom。
+- **Custom 列表**：文件可编辑保存；工具条含 git status / commit（输入信息）/ push。
+  卡片上标注"可复制多份，互不关联"。提供「直接新建」入口（无模板，手写三文件）——对应缺口 10.2。
+- **Images 列表**：只读。显示项目绝对路径、来源 custom、构建时间、容器状态。
+  漂移时卡片变琥珀色并显示"配置已变更 · 重新构建 / 查看差异"，**不出现覆盖按钮**。
+- **容器区**：显示 `deck ps` 的实际状态，与 images 快照一一对应地排在同一行下方。
+
+### 12.3 一屏讲清 Deck 价值的文案（首屏空态）
+
+"Deck 把容器配置放进 git 仓库：从仓库复制模板 → 改成你的版本 → 构建成快照 → 拉起容器。
+每一份快照记录它属于哪个项目，随时可追溯、可回滚、不锁死在单个项目。"
+
+### 12.4 不做的事（防止 UI 暗示错误能力）
+
+- 不画 templates ← custom 或 images ← custom 的反向箭头。
+- 不在 images 卡片放任何编辑/覆盖按钮。
+- 不把"记录模板被哪些项目用过"画成联动线，只作只读清单，注明"仅记录，改模板不会同步"。
+- 官方仓库模板的编辑/提交入口直接隐藏并说明原因，而不是禁用后留个问号。
+
+## 13. 与既有文档的关系
 
 - `docs/desktop/architecture.md`：技术栈、进程模型、安全约束仍然有效；本文补充产品语义。
 - `docs/desktop/implementation-plan.md`：阶段划分仍有效，但"阶段 2/3/4"的 UI 表达以本文为准。
 - README 的三层说明是权威领域事实，本文不与之冲突，只把隐含语义显式化。
+
+## 14. 版本记录
+
+- v1（2026-12-01）：确立仓库优先、三层单向数据流、漂移用重建而非覆盖。
+- v2（2026-12-01）：补充代码现状审计（三处缺口）、用户流程逐条对照、桌面端 UX 契约。
