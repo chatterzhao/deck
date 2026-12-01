@@ -190,7 +190,6 @@ fn find_deck(explicit_path: Option<&str>) -> Result<PathBuf, String> {
         if candidate.is_file() {
             return Ok(candidate);
         }
-        return Err(format!("Deck CLI 路径不存在: {}", candidate.display()));
     }
 
     if let Ok(current) = std::env::current_exe() {
@@ -216,7 +215,7 @@ fn find_deck(explicit_path: Option<&str>) -> Result<PathBuf, String> {
         }
     }
 
-    Err("未找到 Deck CLI。请将 deck 放入应用目录、PATH，或在设置中指定 DECK_CLI_PATH。".to_string())
+    Err("未在应用目录、DECK_CLI_PATH 或 PATH 环境变量中检查到 deck CLI。请在设置中指定有效路径。".to_string())
 }
 
 #[tauri::command]

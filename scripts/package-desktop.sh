@@ -40,8 +40,8 @@ fi
 npm run build
 
 case "$TARGET" in
-  app|mas) npx tauri build --configuration "$CONFIGURATION" --bundles app ;;
-  dmg|all) npx tauri build --configuration "$CONFIGURATION" --bundles dmg,app ;;
+  app|mas) ./node_modules/.bin/tauri build --bundles app ;;
+  dmg|all) ./node_modules/.bin/tauri build --bundles dmg,app ;;
   *) echo "未知 target: $TARGET" >&2; exit 2 ;;
 esac
 
