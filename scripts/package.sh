@@ -152,7 +152,7 @@ for PLATFORM in "${PLATFORMS[@]}"; do
                 fi
                 cp "$SIGN_SCRIPT.example" "$SIGN_SCRIPT"
                 chmod +x "$SIGN_SCRIPT"
-                echo "ℹ️  已从 $SIGN_SCRIPT.example 生成本机 $SIGN_SCRIPT（已被 git 忽略）"
+                echo "ℹ️  已从 ${SIGN_SCRIPT}.example 生成本机 ${SIGN_SCRIPT}（已被 git 忽略）"
             fi
             echo "🔏 签名并公证 $PKG_ROOT_DIR/usr/local/bin/deck ..."
             "$SIGN_SCRIPT" "$PKG_ROOT_DIR/usr/local/bin/deck"

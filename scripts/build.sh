@@ -87,7 +87,7 @@ if [[ "$ENABLE_AOT" == "true" ]]; then
         PLATFORM_NAMES=("macos-x64" "macos-arm64")
         RUNTIME_IDS=("osx-x64" "osx-arm64")
     elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-        echo "🔥 AOT模式：构建 Linux 平台（当前宿主系统: $HOST_ARCH）"
+        echo "🔥 AOT模式：构建 Linux 平台（当前宿主系统: ${HOST_ARCH}）"
         # 根据宿主架构决定构建目标
         if [[ "$HOST_ARCH" == "x86_64" ]]; then
             echo "⚠️  检测到 x86_64 宿主，跳过 ARM64 交叉编译（需要额外工具链）"
@@ -98,7 +98,7 @@ if [[ "$ENABLE_AOT" == "true" ]]; then
             PLATFORM_NAMES=("linux-arm64")
             RUNTIME_IDS=("linux-arm64")
         else
-            echo "⚠️  未知宿主架构 $HOST_ARCH，仅构建 x86_64"
+            echo "⚠️  未知宿主架构 ${HOST_ARCH}，仅构建 x86_64"
             PLATFORM_NAMES=("linux-x64")
             RUNTIME_IDS=("linux-x64")
         fi
