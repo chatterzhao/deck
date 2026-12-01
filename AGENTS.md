@@ -3,7 +3,7 @@
 ## 项目地图
 
 - `src/`：.NET 9 CLI（Deck.Console / Core / Services / Infrastructure），`tests/`：xUnit，共 422 个测试。
-- `desktop/`：Tauri 2 桌面端（React + Rust），`desktop/src-tauri/tauri.conf.json` 的 `identifier` 是 `com.deck.desktop`。
+- `desktop/`：Tauri 2 桌面端（React + Rust），`desktop/src-tauri/tauri.conf.json` 的 `identifier` 是 `com.deck.desktop.mac.zhaoyu`。
 - `scripts/build.sh` / `build.ps1`：跨平台构建；`package.sh` / `package.ps1`：平台安装包；`package-desktop.sh`：把 CLI 塞进 Tauri bundle 并构建桌面端。
 - macOS 分发三条线：**官网 DMG**（Developer ID Application + 公证）、**官网 PKG**（CLI，需 Developer ID Installer）、**Mac App Store PKG**（Apple Distribution + 3rd Party Mac Developer Installer + 沙盒）。
 - `.sh` / `.entitlements` / `.env` 等本地配置不入库；入仓的是 `*.sh.example` / `*.entitlements.example` / `.env.example`。本机生成物在 `scripts/` 和 `scripts/macos/` 下。

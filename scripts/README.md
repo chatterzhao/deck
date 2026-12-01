@@ -324,7 +324,7 @@ DECK_RELEASE_CONFIRM=1 ./scripts/release-macos.sh --version 1.2.0 --execute
 - `package-desktop.sh` 新增 `--target app|dmg|mas|all` 与 `--skip-checks`；`package.sh` 新增 `DECK_KEEP_DIST=1`，避免串行打包时清掉已有产物。
 - `release-macos.sh.example`：GitHub Release + App Store Connect 上传，默认 dry-run，上传需二次确认；构建 `VALID` 后再 `--submit`。
 
-App Store 目前还没有 Deck 的 App 记录/Bundle ID 配置，`DECK_ASC_APP_ID` 留空时发布脚本会明确报错；`asc` 工具与 API key 目录在本机已就绪，但我不会在没有建立记录前创建应用或提交审核。
+Mac App Store 的 Bundle ID（`com.deck.desktop.mac.zhaoyu`）与描述文件已在本机创建并下载到 `scripts/macos/deck-mas.provisionprofile`（git 忽略）；App Store Connect 的**应用记录**尚未创建，`asc web apps create` 需要一次性 Apple 网页登录（密码/2FA），`DECK_ASC_APP_ID` 留空时发布脚本会明确报错。我不会在没有建立记录前提交审核。
 
 ### package.ps1 - Windows 分发包创建
 
