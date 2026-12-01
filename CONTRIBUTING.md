@@ -109,7 +109,7 @@ dotnet test           # 运行测试
 dotnet run --project src/Deck.Console  # 运行开发版本
 ```
 
-> **注意**：`templates/dotnet-deck` 是 Deck 项目自身的专用开发模板（基于 .NET 9 SDK，预装开发工具）。如需其他开发环境，可查看 `templates/` 下的其他模板。
+> **注意**：`templates/dotnet-deck` 是 Deck 项目自身的专用开发模板（基于 .NET 10 SDK，预装开发工具）。如需其他开发环境，可查看 `templates/` 下的其他模板。
 
 ### 版本管理
 
