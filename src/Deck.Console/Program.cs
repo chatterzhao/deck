@@ -3,6 +3,7 @@ using System.Text;
 using Deck.Console.Commands;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Core.Serialization;
 using Deck.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -1085,8 +1086,153 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
         }
     }, driftJsonOption, driftProjectOption);
     templatesCommand.AddCommand(driftCommand);
+
+    // templates repo 子命令组：管理 ~/.deck/repos 下的持久工作副本
+    var repoCommand = new Command("repo", "模板仓库工作副本管理");
+    var repoJsonOption = new Option<bool>("--json", "以 JSON 输出，供桌面端消费");
+    var repoBranchOption = new Option<string>("--branch", () => "main", "仓库分支");
+    var repoPathOption = new Option<string?>("--path", "本地工作副本目录（缺省 ~/.deck/repos/<id>）");
+    var repoForceOption = new Option<bool>("--force", "强制检查远端更新");
+
+    var repoAddCommand = new Command("add", "克隆并登记模板仓库")
+    {
+        repoJsonOption, repoBranchOption, repoPathOption, repoForceOption,
+        new Argument<string>("repository", "git 仓库地址"),
+    };
+    repoAddCommand.SetHandler(async (bool json, string branch, string? path, bool force, string repository) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var result = await service.AddAsync(repository, branch, path, force, CancellationToken.None);
+        PrintRepoResult(result, json);
+    }, repoJsonOption, repoBranchOption, repoPathOption, repoForceOption,
+       (Argument<string>)repoAddCommand.Arguments.Single());
+    repoCommand.AddCommand(repoAddCommand);
+
+    var repoListCommand = new Command("list", "列出所有工作副本") { repoJsonOption };
+    repoListCommand.SetHandler(async (bool json) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var items = await service.ListAsync(CancellationToken.None);
+        if (json) PrintJson(items, DeckJsonSerializerContext.Default.ListTemplateRepository);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"模板仓库工作副本 ({items.Count} 个):");
+            foreach (var item in items)
+                display.ShowInfo($"  {item.Id}  {(item.Official ? "[官方]" : "[自有]")}  {item.Repository}  {item.TemplateCount} 个模板");
+        }
+    }, repoJsonOption);
+    repoCommand.AddCommand(repoListCommand);
+
+    var repoStatusCommand = new Command("status", "查看工作副本 git 状态")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+    };
+    repoStatusCommand.SetHandler(async (bool json, string id) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var status = await service.StatusAsync(id, CancellationToken.None);
+        if (json) PrintJson(status, DeckJsonSerializerContext.Default.TemplateRepositoryStatus);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"{status.RepositoryId}: {status.Branch}@{status.Head} · {(status.Dirty ? "有未提交变更" : "干净")}");
+            foreach (var change in status.Changes) display.ShowInfo($"    {change}");
+        }
+    }, repoJsonOption, (Argument<string>)repoStatusCommand.Arguments.Single());
+    repoCommand.AddCommand(repoStatusCommand);
+
+    var repoTemplatesCommand = new Command("templates", "列出仓库内模板及文件")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+    };
+    repoTemplatesCommand.SetHandler(async (bool json, string id) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var templates = await service.TemplatesAsync(id, CancellationToken.None);
+        if (json) PrintJson(templates, DeckJsonSerializerContext.Default.ListRepositoryTemplate);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            foreach (var template in templates)
+                display.ShowInfo($"  {template.Name}  ({template.Files.Count} 文件)");
+        }
+    }, repoJsonOption, (Argument<string>)repoTemplatesCommand.Arguments.Single());
+    repoCommand.AddCommand(repoTemplatesCommand);
+
+    var repoPullCommand = new Command("pull", "拉取仓库最新模板")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+    };
+    repoPullCommand.SetHandler(async (bool json, string id) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var result = await service.PullAsync(id, CancellationToken.None);
+        if (json) PrintJson(result, DeckJsonSerializerContext.Default.TemplateRepositoryPullResult);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            foreach (var line in result.Logs) display.ShowInfo($"  {line}");
+        }
+    }, repoJsonOption, (Argument<string>)repoPullCommand.Arguments.Single());
+    repoCommand.AddCommand(repoPullCommand);
+
+    var repoCommitCommand = new Command("commit", "提交模板变更（仅自有仓库）")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+        new Option<string>("--template", "模板名") { IsRequired = true },
+        new Option<string>("--message", "提交信息") { IsRequired = true },
+        new Option<bool>("--push", "提交后推送"),
+    };
+    var repoCommitTemplateOption = (Option<string>)repoCommitCommand.Options.Single(o => o.Name == "template");
+    var repoCommitMessageOption = (Option<string>)repoCommitCommand.Options.Single(o => o.Name == "message");
+    var repoCommitPushOption = (Option<bool>)repoCommitCommand.Options.Single(o => o.Name == "push");
+    repoCommitCommand.SetHandler(async (bool json, string id, string template, string message, bool push) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var result = await service.CommitAsync(id, template, message, push, CancellationToken.None);
+        if (json) PrintJson(result, DeckJsonSerializerContext.Default.TemplateRepositoryCommitResult);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            foreach (var line in result.Logs) display.ShowInfo($"  {line}");
+        }
+    }, repoJsonOption, (Argument<string>)repoCommitCommand.Arguments.Single(),
+       repoCommitTemplateOption, repoCommitMessageOption, repoCommitPushOption);
+    repoCommand.AddCommand(repoCommitCommand);
+
+    var repoReadCommand = new Command("read", "读取模板文件")
+    {
+        new Argument<string>("id", "仓库 id"),
+        new Option<string>("--template", "模板名") { IsRequired = true },
+        new Option<string>("--file", "文件名") { IsRequired = true },
+    };
+    var repoReadTemplateOption = (Option<string>)repoReadCommand.Options.Single(o => o.Name == "template");
+    var repoReadFileOption = (Option<string>)repoReadCommand.Options.Single(o => o.Name == "file");
+    repoReadCommand.SetHandler(async (string id, string template, string file) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        Console.WriteLine(await service.ReadFileAsync(id, template, file, CancellationToken.None));
+    }, (Argument<string>)repoReadCommand.Arguments.Single(), repoReadTemplateOption, repoReadFileOption);
+    repoCommand.AddCommand(repoReadCommand);
+
+    templatesCommand.AddCommand(repoCommand);
     
     rootCommand.AddCommand(templatesCommand);
+}
+
+static void PrintJson<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+{
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(value, typeInfo));
+}
+
+static void PrintRepoResult(TemplateRepositoryAddResult result, bool json)
+{
+    if (json) PrintJson(result, DeckJsonSerializerContext.Default.TemplateRepositoryAddResult);
+    else
+    {
+        foreach (var line in result.Logs) Console.WriteLine(line);
+    }
 }
 
 static async Task<bool> TryConfigureEngine(IServiceProvider services, string? engine)
