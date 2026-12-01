@@ -64,6 +64,14 @@ struct ProjectSnapshot {
     images: Vec<ResourceInfo>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectRootInfo {
+    has_vcs: bool,
+    vcs_root: Option<String>,
+    has_deck: bool,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DesktopSettings {
@@ -125,6 +133,7 @@ pub fn run() {
             load_settings,
             save_settings,
             scan_project,
+            inspect_project_root,
             read_config_file,
             write_config_file,
             run_deck,
@@ -245,6 +254,43 @@ fn scan_project(root: String) -> Result<ProjectSnapshot, String> {
         custom: scan_resources(&deck_dir.join("custom"), "custom"),
         images: scan_resources(&deck_dir.join("images"), "image"),
         config,
+    })
+}
+
+/// 检查所选目录是否是项目根目录：
+/// 版本控制目录是根目录的可靠标记；同时报告 .deck 是否已初始化。
+#[tauri::command]
+fn inspect_project_root(path: String) -> Result<ProjectRootInfo, String> {
+    let start = PathBuf::from(&path);
+    if !start.is_dir() {
+        return Err(format!("目录不存在或不是文件夹: {path}"));
+    }
+
+    let mut vcs_root = None;
+    let mut current = Some(start.as_path());
+
+    for _ in 0..12 {
+        let Some(directory) = current else { break };
+
+        if [".git", ".hg", ".svn"]
+            .iter()
+            .any(|marker| directory.join(marker).exists())
+        {
+            vcs_root = Some(directory.to_string_lossy().to_string());
+            break;
+        }
+
+        current = directory.parent();
+    }
+
+    let has_vcs = [".git", ".hg", ".svn"]
+        .iter()
+        .any(|marker| start.join(marker).exists());
+
+    Ok(ProjectRootInfo {
+        has_vcs,
+        vcs_root,
+        has_deck: start.join(".deck").is_dir(),
     })
 }
 
@@ -650,6 +696,30 @@ mod tests {
         assert_eq!(resources[0].source_config.as_deref(), Some("demo-custom"));
         assert_eq!(resources[0].build_status.as_deref(), Some("Running"));
         assert_eq!(resources[0].files.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn inspect_project_root_detects_vcs_and_deck_state() {
+        let root = std::env::temp_dir().join(format!("deck-root-test-{}", Uuid::new_v4()));
+        let nested = root.join("src").join("app");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+
+        let root_text = root.to_string_lossy().to_string();
+        assert!(inspect_project_root(root_text).unwrap().has_vcs);
+
+        let nested_text = nested.to_string_lossy().to_string();
+        let before = inspect_project_root(nested_text.clone()).unwrap();
+        assert!(!before.has_vcs);
+        assert_eq!(before.vcs_root.as_deref(), Some(root.to_string_lossy().as_ref()));
+        assert!(!before.has_deck);
+
+        fs::create_dir(root.join(".deck")).unwrap();
+        let after = inspect_project_root(root.to_string_lossy().to_string()).unwrap();
+        assert!(after.has_deck);
+        assert!(!inspect_project_root(nested_text).unwrap().has_deck);
+
         fs::remove_dir_all(root).unwrap();
     }
 

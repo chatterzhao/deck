@@ -41,6 +41,7 @@ export default function App() {
   const [project, setProject] = useState<Snapshot | null>(null);
   const [projectPathInput, setProjectPathInput] = useState("");
   const [projectError, setProjectError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [engine, setEngine] = useState("podman");
   const [lines, setLines] = useState<OutputLine[]>([]);
   const [busy, setBusy] = useState(false);
@@ -107,20 +108,54 @@ export default function App() {
 
   const loadProject = async (path: string) => {
     try {
-      const snapshot = await invoke<Snapshot>("scan_project", { root: path });
-      setProject(snapshot);
+      const rootInfo = await invoke<{ hasVcs: boolean; vcsRoot: string | null; hasDeck: boolean }>(
+        "inspect_project_root",
+        { path },
+      );
+
+      if (!rootInfo.hasVcs) {
+        const message = rootInfo.vcsRoot
+          ? `Deck 只应在项目根目录打开。当前目录未检测到版本控制目录，但上级 ${rootInfo.vcsRoot} 是版本控制根目录。仍要将当前目录当作项目根目录吗？`
+          : "Deck 只应在项目根目录打开（通常含 .git、.hg 或 .svn）。当前目录未检测到版本控制目录，确定这是项目根目录吗？";
+        if (!await confirm(message, { kind: "warning" })) return;
+      }
+
       setProjectPathInput(path);
       setProjectError(null);
       setExpandedId(null);
       setSelection(null);
       setHint(null);
+
+      if (rootInfo.hasDeck) {
+        const snapshot = await invoke<Snapshot>("scan_project", { root: path });
+        setProject(snapshot);
+        setNotice(null);
+        const id = crypto.randomUUID();
+        setTabs([{ id, label: "Shell", cwd: path, command: null }]);
+        setActiveTabId(id);
+        return;
+      }
+
+      const shouldStart = await confirm(
+        "当前根目录尚无 .deck 配置。将自动打开终端并执行 deck start，按交互提示完成初始化；完成后点击“刷新”加载配置。现在继续吗？",
+        { kind: "info" },
+      );
+      if (!shouldStart) return;
+
+      setProject({ root: path, templates: [], custom: [], images: [] });
+      setNotice("尚未检测到 .deck 配置：请在终端完成 deck start 后点击“刷新”。");
       const id = crypto.randomUUID();
-      setTabs([{ id, label: "Shell", cwd: path, command: null }]);
+      setTabs([{ id, label: "deck start", cwd: path, command: `${shellQuote(deck?.path ?? "deck")} start\r` }]);
       setActiveTabId(id);
+      setTerminalOpen(true);
     } catch (error) {
       setProjectError(String(error));
     }
   };
+
+  function shellQuote(value: string): string {
+    return `'${value.replace(/'/g, "'\\''")}'`;
+  }
 
   const chooseProject = async () => {
     try {
@@ -277,11 +312,12 @@ export default function App() {
 
         {deckError && <div className="error-banner">{deckError}<button onClick={() => void loadDeck(cliPath)}>重试</button></div>}
         {projectError && <div className="error-banner">{projectError}<button onClick={() => setProjectError(null)}>关闭</button></div>}
+        {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice(null)}>关闭</button></div>}
 
         {!project ? (
           <div className="empty-state">
             <h2>打开一个已初始化 Deck 的项目</h2>
-            <p>桌面端读取 .deck 目录，不会替你创建配置。首次使用请在终端运行 <code>deck start</code>。</p>
+            <p>请打开项目根目录（通常含 .git）。若尚未初始化 Deck，桌面端会在终端中交互式执行 <code>deck start</code>。</p>
             <div className="project-form">
               <input value={projectPathInput} onChange={(event) => setProjectPathInput(event.target.value)} placeholder="项目目录绝对路径" />
               <button className="primary" disabled={!projectPathInput.trim()} onClick={() => void loadProject(projectPathInput.trim())}>加载</button>
