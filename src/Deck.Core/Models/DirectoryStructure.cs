@@ -146,6 +146,12 @@ public class ImageMetadata
     public string? ContainerName { get; set; }
 
     /// <summary>
+    /// 构建快照所属项目的根目录（绝对路径），在构建时固化。
+    /// 不再依赖 SourceConfig 的相对 cwd 推断，换目录运行也不会错位。
+    /// </summary>
+    public string? ProjectRoot { get; set; }
+
+    /// <summary>
     /// 运行时变量（来自 .env）
     /// </summary>
     public Dictionary<string, string> RuntimeVariables { get; set; } = new();

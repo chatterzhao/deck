@@ -150,6 +150,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = Environment.UserName,
                 SourceConfig = customDir,
+                ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory()),
                 BuildStatus = buildResult.Success ? BuildStatus.Built : BuildStatus.Failed,
                 LastStarted = buildResult.Success ? DateTime.UtcNow : null
             };
@@ -293,6 +294,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
                 $"CREATED_AT={metadata.CreatedAt:yyyy-MM-ddTHH:mm:ssZ}",
                 $"CREATED_BY={metadata.CreatedBy}",
                 $"SOURCE_CONFIG={metadata.SourceConfig}",
+                $"PROJECT_ROOT={metadata.ProjectRoot ?? ""}",
                 $"BUILD_STATUS={metadata.BuildStatus}",
                 $"LAST_STARTED={metadata.LastStarted?.ToString("yyyy-MM-ddTHH:mm:ssZ") ?? ""}"
             };
@@ -346,6 +348,9 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
                         break;
                     case "SOURCE_CONFIG":
                         metadata.SourceConfig = value;
+                        break;
+                    case "PROJECT_ROOT":
+                        metadata.ProjectRoot = value;
                         break;
                     case "BUILD_STATUS":
                         if (Enum.TryParse<BuildStatus>(value, out var buildStatus))

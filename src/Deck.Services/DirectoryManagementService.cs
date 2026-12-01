@@ -235,6 +235,47 @@ public class DirectoryManagementService : IDirectoryManagementService
     }
 
     /// <summary>
+    /// 不依赖模板创建 custom 骨架：写入最小可用的 Dockerfile / compose.yaml / .env。
+    /// 用户可在桌面端或编辑器里改写，链路与"从模板复制"完全一致。
+    /// </summary>
+    public async Task<bool> CreateCustomWithoutTemplateAsync(string customName)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(customName) || customName is "." or ".."
+                || customName.Any(char.IsWhiteSpace) || customName.Contains('/') || customName.Contains('\\'))
+            {
+                _logger.LogWarning("自定义配置名不合法: {CustomName}", customName);
+                return false;
+            }
+
+            var targetPath = GetCustomConfigPath(customName);
+            if (Directory.Exists(targetPath))
+            {
+                _logger.LogWarning("自定义配置已存在，拒绝覆盖: {TargetPath}", targetPath);
+                return false;
+            }
+
+            Directory.CreateDirectory(targetPath);
+            var projectName = customName.Replace('-', '_');
+            await File.WriteAllTextAsync(Path.Combine(targetPath, "Dockerfile"),
+                "FROM alpine:latest\nWORKDIR /workspace\n");
+            await File.WriteAllTextAsync(Path.Combine(targetPath, "compose.yaml"),
+                $"services:\n  {projectName}:\n    build: .\n    working_dir: /workspace\n    volumes:\n      - ..:/workspace\n");
+            await File.WriteAllTextAsync(Path.Combine(targetPath, ".env"),
+                $"PROJECT_NAME={projectName}\n");
+
+            _logger.LogInformation("已创建独立 custom 配置: {CustomName}", customName);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "创建独立 custom 配置失败: {CustomName}", customName);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 获取镜像元数据 - 对应 deck-shell 的镜像元数据读取
     /// </summary>
     public async Task<ImageMetadata?> GetImageMetadataAsync(string imageName)

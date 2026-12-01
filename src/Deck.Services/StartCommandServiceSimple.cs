@@ -1062,9 +1062,12 @@ public class StartCommandServiceSimple : IStartCommandService
             {
                 ImageName = imageName,
                 CreatedAt = DateTime.UtcNow,
-                CreatedBy = "deck"
+                CreatedBy = "deck",
+                ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory())
             };
         metadata.ImageName = imageName;
+        if (string.IsNullOrEmpty(metadata.ProjectRoot))
+            metadata.ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory());
         metadata.ContainerName = containerName;
         metadata.BuildStatus = BuildStatus.Running;
         metadata.LastStarted = DateTime.UtcNow;

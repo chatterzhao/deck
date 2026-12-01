@@ -821,6 +821,33 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
         }
     }, customCreateConfigNameArg, customCreateEnvTypeArg);
     customCommand.AddCommand(createCommand);
+
+    // custom init 子命令 - 不依赖模板直接创建配置
+    var customInitNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var initCommand = new Command("init", "不使用模板，直接创建自定义配置")
+    {
+        customInitNameArg
+    };
+    initCommand.SetHandler(async (string? configName) =>
+    {
+        var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Custom.Init");
+        logger.LogInformation("Custom init command called with config-name: {ConfigName}", configName ?? "interactive-input");
+
+        var consoleDisplay = services.GetRequiredService<IConsoleDisplay>();
+        var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
+        var directoryManagement = services.GetRequiredService<IDirectoryManagementService>();
+        var fileSystem = services.GetRequiredService<IFileSystemService>();
+        var loggingService = services.GetRequiredService<ILoggingService>();
+
+        var command = new CustomCommand(consoleDisplay, interactiveSelection, directoryManagement, fileSystem, loggingService);
+        var success = await command.ExecuteInitAsync(configName);
+
+        if (!success)
+        {
+            Environment.Exit(1);
+        }
+    }, customInitNameArg);
+    customCommand.AddCommand(initCommand);
     
     // custom edit 子命令
     var customEditConfigNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
@@ -1015,6 +1042,49 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
         }
     }, templatesCleanYesOption);
     templatesCommand.AddCommand(cleanCommand);
+
+    // templates drift 子命令 - 检测 custom 与 images 快照的配置漂移（只读）
+    var driftJsonOption = new Option<bool>("--json", "以 JSON 输出，供桌面端消费");
+    var driftProjectOption = new Option<string?>("--project", "项目根目录，缺省为当前目录");
+    var driftCommand = new Command("drift", "检测配置漂移：custom 与 images 快照是否一致")
+    {
+        driftJsonOption,
+        driftProjectOption
+    };
+    driftCommand.SetHandler(async (bool json, string? project) =>
+    {
+        var loggingService = services.GetRequiredService<ILoggingService>();
+        var logger = loggingService.GetLogger("Deck.Console.Templates.Drift");
+        logger.LogInformation("Templates drift command called");
+        var driftService = services.GetRequiredService<IConfigurationDriftService>();
+        var root = Path.GetFullPath(project ?? Directory.GetCurrentDirectory());
+        var report = await driftService.DetectAsync(root);
+        var serializer = new System.Text.Json.JsonSerializerOptions
+        {
+            TypeInfoResolver = Deck.Core.Serialization.DeckJsonSerializerContext.Default,
+            WriteIndented = true,
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        };
+        var output = System.Text.Json.JsonSerializer.Serialize(report, serializer);
+        if (json)
+        {
+            Console.WriteLine(output);
+        }
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"项目: {report.ProjectRoot}");
+            display.ShowInfo($"快照数: {report.Snapshots.Count} · 漂移: {report.DriftCount}");
+            foreach (var snapshot in report.Snapshots)
+            {
+                if (!snapshot.HasDrift && snapshot.Error == null) continue;
+                display.ShowWarning($"  {snapshot.ImageName}: {snapshot.Error ?? $"{snapshot.Files.Count(item => item.Kind != DriftKind.Same)} 个文件不同"}");
+                display.ShowInfo("  💡 在 custom 改完后重新构建生成新快照；不要覆盖快照。");
+            }
+            if (report.DriftCount == 0) display.ShowSuccess("✅ 所有快照与当前 custom 一致");
+        }
+    }, driftJsonOption, driftProjectOption);
+    templatesCommand.AddCommand(driftCommand);
     
     rootCommand.AddCommand(templatesCommand);
 }
@@ -1070,7 +1140,8 @@ static void ShowMainHelp(string programName, string description, string version)
     Console.WriteLine("  shell [image-name]    进入容器");
     Console.WriteLine();
     Console.WriteLine("  custom list           列出用户自定义配置");
-    Console.WriteLine("  custom create         创建新的自定义配置");
+    Console.WriteLine("  custom create         从模板创建新的自定义配置");
+    Console.WriteLine("  custom init           不依赖模板直接创建自定义配置");
     Console.WriteLine("  custom edit [name]    显示配置路径（--open 打开文件）");
     Console.WriteLine("  custom clean          清理自定义配置");
     Console.WriteLine();

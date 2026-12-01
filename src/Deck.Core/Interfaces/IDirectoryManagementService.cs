@@ -34,6 +34,12 @@ public interface IDirectoryManagementService
     Task<string> CopyTemplateToCustomAsync(string templateName, string? customName = null);
 
     /// <summary>
+    /// 不依赖模板，直接创建一份可编辑的 custom 配置骨架。
+    /// 生成的 Dockerfile / compose.yaml / .env 是最小可用模板，用户随后自行改写。
+    /// </summary>
+    Task<bool> CreateCustomWithoutTemplateAsync(string customName);
+
+    /// <summary>
     /// 获取镜像元数据
     /// </summary>
     Task<ImageMetadata?> GetImageMetadataAsync(string imageName);
