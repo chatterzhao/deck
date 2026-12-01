@@ -33,12 +33,25 @@ struct DeckInfo {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ResourceFile {
+    name: String,
+    size: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ResourceInfo {
     name: String,
     path: String,
     kind: String,
     complete: bool,
     container_name: Option<String>,
+    /// images 的上游配置名（来自 .deck-metadata.sourceConfig）
+    source_config: Option<String>,
+    build_status: Option<String>,
+    created_at: Option<String>,
+    last_started: Option<String>,
+    files: Vec<ResourceFile>,
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +95,25 @@ enum OperationMessage {
 #[serde(rename_all = "camelCase")]
 struct ImageMetadata {
     container_name: Option<String>,
+    source_config: Option<String>,
+    build_status: Option<u8>,
+    created_at: Option<String>,
+    last_started: Option<String>,
+}
+
+impl ImageMetadata {
+    fn build_status_label(&self) -> Option<String> {
+        let label = match self.build_status? {
+            0 => "Prepared",
+            1 => "Building",
+            2 => "Built",
+            3 => "Running",
+            4 => "Stopped",
+            5 => "Failed",
+            _ => "Unknown",
+        };
+        Some(label.to_string())
+    }
 }
 
 pub fn run() {
@@ -93,6 +125,8 @@ pub fn run() {
             load_settings,
             save_settings,
             scan_project,
+            read_config_file,
+            write_config_file,
             run_deck,
             cancel_operation,
             terminal_open,
@@ -227,20 +261,108 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
         let complete = ["Dockerfile", "compose.yaml", ".env"]
             .iter()
             .all(|file| path.join(file).is_file());
-        let container_name = fs::read_to_string(path.join(".deck-metadata"))
+
+        let metadata: Option<ImageMetadata> = fs::read_to_string(path.join(".deck-metadata"))
             .ok()
-            .and_then(|text| serde_json::from_str::<ImageMetadata>(&text).ok())
-            .and_then(|metadata| metadata.container_name);
+            .and_then(|text| serde_json::from_str::<ImageMetadata>(&text).ok());
+
         resources.push(ResourceInfo {
             name: entry.file_name().to_string_lossy().to_string(),
             path: path.to_string_lossy().to_string(),
             kind: kind.to_string(),
             complete,
-            container_name,
+            container_name: metadata.as_ref().and_then(|item| item.container_name.clone()),
+            source_config: metadata.as_ref().and_then(|item| item.source_config.clone()),
+            build_status: metadata.as_ref().and_then(ImageMetadata::build_status_label),
+            created_at: metadata.as_ref().and_then(|item| item.created_at.clone()),
+            last_started: metadata.as_ref().and_then(|item| item.last_started.clone()),
+            files: scan_config_files(&path),
         });
     }
     resources.sort_by(|left, right| left.name.cmp(&right.name));
     resources
+}
+
+fn scan_config_files(directory: &Path) -> Vec<ResourceFile> {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut files: Vec<ResourceFile> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter(|entry| entry.file_name() != ".deck-metadata")
+        .filter_map(|entry| {
+            let size = entry.metadata().ok()?.len();
+            Some(ResourceFile {
+                name: entry.file_name().to_string_lossy().to_string(),
+                size,
+            })
+        })
+        .collect();
+    files.sort_by(|left, right| left.name.cmp(&right.name));
+    files
+}
+
+/// 把资源内的文件名解析为受控路径：
+/// 只允许简单文件名，且必须位于项目 .deck/<layer>/<name>/ 之内。
+fn resolve_config_path(
+    root: &str,
+    layer: &str,
+    name: &str,
+    file: &str,
+) -> Result<PathBuf, String> {
+    if !matches!(layer, "custom" | "images" | "templates") {
+        return Err(format!("不允许的层级: {layer}"));
+    }
+    if !is_simple_name(name) || !is_simple_name(file) {
+        return Err("资源名或文件名不合法（禁止路径分隔符与 ..）".to_string());
+    }
+
+    let base = PathBuf::from(root)
+        .join(".deck")
+        .join(layer)
+        .join(name)
+        .canonicalize()
+        .map_err(|_| "配置目录不存在".to_string())?;
+    let candidate = base.join(file);
+
+    if candidate.canonicalize().ok().map(|path| path.starts_with(&base)) != Some(true) {
+        return Err("文件不在允许的配置目录内".to_string());
+    }
+
+    Ok(candidate)
+}
+
+fn is_simple_name(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && !value.contains('/')
+        && !value.contains('\\')
+        && !value.contains('\0')
+}
+
+#[tauri::command]
+fn read_config_file(root: String, layer: String, name: String, file: String) -> Result<String, String> {
+    let path = resolve_config_path(&root, &layer, &name, &file)?;
+    fs::read_to_string(path).map_err(|error| format!("读取文件失败: {error}"))
+}
+
+#[tauri::command]
+fn write_config_file(
+    root: String,
+    layer: String,
+    name: String,
+    file: String,
+    content: String,
+) -> Result<(), String> {
+    // templates 每次 start 会被远程覆盖，images 是构建快照，二者都不允许在 UI 编辑
+    if layer != "custom" {
+        return Err(format!("{layer} 是只读层，不能从桌面端编辑"));
+    }
+
+    let path = resolve_config_path(&root, &layer, &name, &file)?;
+    fs::write(path, content).map_err(|error| format!("保存文件失败: {error}"))
 }
 
 #[tauri::command]
@@ -514,13 +636,40 @@ mod tests {
         fs::write(resource.join("Dockerfile"), "FROM alpine").unwrap();
         fs::write(resource.join("compose.yaml"), "services: {}").unwrap();
         fs::write(resource.join(".env"), "PROJECT_NAME=demo").unwrap();
-        fs::write(resource.join(".deck-metadata"), r#"{"containerName":"demo"}"#).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            r#"{"containerName":"demo","sourceConfig":"demo-custom","buildStatus":3,"createdAt":"2026-11-30T10:00:00Z"}"#,
+        )
+        .unwrap();
 
         let resources = scan_resources(&root.join("images"), "image");
 
         assert_eq!(resources.len(), 1);
         assert!(resources[0].complete);
         assert_eq!(resources[0].container_name.as_deref(), Some("demo"));
+        assert_eq!(resources[0].source_config.as_deref(), Some("demo-custom"));
+        assert_eq!(resources[0].build_status.as_deref(), Some("Running"));
+        assert_eq!(resources[0].files.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn config_path_rejects_traversal_and_disallowed_layers() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let custom = root.join(".deck").join("custom").join("demo");
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(custom.join(".env"), "PROJECT_NAME=demo").unwrap();
+        let template = root.join(".deck").join("templates").join("demo");
+        fs::create_dir_all(&template).unwrap();
+        fs::write(template.join(".env"), "PROJECT_NAME=demo").unwrap();
+
+        let root_text = root.to_string_lossy().to_string();
+        assert!(resolve_config_path(&root_text, "custom", "demo", ".env").is_ok());
+        assert!(resolve_config_path(&root_text, "custom", "demo", "../config.json").is_err());
+        assert!(resolve_config_path(&root_text, "templates", "demo", ".env").is_ok());
+        assert!(read_config_file(root_text.clone(), "images".into(), "demo".into(), ".env".into()).is_err());
+        assert!(write_config_file(root_text.clone(), "images".into(), "demo".into(), ".env".into(), "x".into()).is_err());
+
         fs::remove_dir_all(root).unwrap();
     }
 

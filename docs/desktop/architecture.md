@@ -88,16 +88,28 @@ Tauri Rust Core
 - `.deck/images/<name>/.deck-metadata`：镜像、容器名、构建状态。
 - `.deck/images/<name>/{Dockerfile,compose.yaml,.env}`：配置完整性。
 
-桌面展示配置完整性和元数据容器名；实时运行状态通过 `deck ps` 命令输出查看，前端不自行推断容器命名规则。后续可为 CLI 增加结构化 JSON 输出，桌面端将优先消费该接口。
+三层目录不是三类平行资源，而是一条**配置血缘链**：
+
+- `templates` 由远程仓库同步，每次 `start` 覆盖，因此只读；修改必须从模板派生到 `custom`。
+- `custom` 是用户配置，建议纳入 git 跟踪，是唯一可编辑层。
+- `images` 是构建快照，与镜像/容器一一对应，因此只读；`.deck-metadata.sourceConfig` 记录它来自哪个 custom。
+
+桌面端必须从元数据读取 `sourceConfig`、`buildStatus`、`containerName`，而不是自行推断容器命名。实时容器状态仍以 `deck ps` 输出为准，前端不解析人类可读文本、不直接调用容器引擎。后续若 CLI 提供结构化输出，桌面端优先消费该接口。
 
 ## 6. UI 信息架构
 
-- **Overview**：项目路径、Deck/引擎状态、快速诊断、资源数量。
-- **Environments**：Images/Custom/Templates 列表，Start/Stop/Restart/Logs/Shell/Clean 操作。
-- **Terminal**：可显示/隐藏的底部终端抽屉，支持多标签、关闭与容器 Shell。
-- **Settings**：CLI 路径与默认引擎。
+工作台按用户的实际任务顺序排布，而非按目录名平铺：
 
-所有长操作进入 Operations 面板，显示流式输出与退出码；失败时保留完整输出。
+1. **运行实例 Images**（只读）：展示构建状态、容器记录与上游配置名；展开可查看配置快照文件；操作按钮对应 `start` / `stop` / `restart` / `logs` / `shell` / `images info` / `images clean`。实时状态通过「查询容器状态」执行 `deck ps` 查看。
+2. **可编辑配置 Custom**：展开查看文件、编辑并保存；保存只写 `.deck/custom/<name>/<file>`，路径须通过边界校验。Deck CLI 没有 git 提交封装命令，因此保存后显示 `git add`/`git commit` 终端提示，可一键发送到终端，不伪造按钮。
+3. **上游模板 Templates**（只读）：展开查看模板文件；「派生到 Custom」对应 `deck custom create <新名> <模板名>`，「更新模板」对应 `deck templates update`。
+
+文件读取与写入通过 `read_config_file` / `write_config_file` 两个 Tauri 命令完成：只允许简单文件名，拒绝路径分隔符与 `..`，且只有 `custom` 层可写。
+
+- **终端**：底部可隐藏抽屉，支持多标签与容器 Shell；终端提示可直接写入当前标签。
+- **命令输出**：所有长操作显示流式 stdout/stderr 与退出码，失败时保留完整输出。
+
+**按钮映射原则**：CLI 能可靠完成的动作做按钮；只读层不提供编辑控件；CLI 不具备的能力（git 提交、实时状态结构化展示）显示终端命令提示，而不是猜测或伪装成已实现。
 
 ## 7. 安全约束
 
