@@ -47,7 +47,6 @@ export default function App() {
   const [deckError, setDeckError] = useState<string | null>(null);
   const [cliPath, setCliPath] = useState("");
   const [project, setProject] = useState<Snapshot | null>(null);
-  const [projectPathInput, setProjectPathInput] = useState("");
   const [projectError, setProjectError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [projectPaths, setProjectPaths] = useState<string[]>([]);
@@ -141,10 +140,9 @@ export default function App() {
         const message = rootInfo.vcsRoot
           ? `Deck 只应在项目根目录打开。当前目录未检测到版本控制目录，但上级 ${rootInfo.vcsRoot} 是版本控制根目录。仍要将当前目录当作项目根目录吗？`
           : "Deck 只应在项目根目录打开（通常含 .git、.hg 或 .svn）。当前目录未检测到版本控制目录，确定这是项目根目录吗？";
-        if (!await confirm(message, { kind: "warning" })) return;
+        if (!await confirm(message, { kind: "warning", okLabel: "确定", cancelLabel: "取消" })) return;
       }
 
-      setProjectPathInput(path);
       setProjectError(null);
       setExpandedId(null);
       setSelection(null);
@@ -163,7 +161,7 @@ export default function App() {
 
       const shouldStart = await confirm(
         "当前根目录尚无 .deck 配置。将自动打开终端并执行 deck start，按交互提示完成初始化；完成后点击“刷新”加载配置。现在继续吗？",
-        { kind: "info" },
+        { kind: "info", okLabel: "确定", cancelLabel: "取消" },
       );
       if (!shouldStart) return;
 
@@ -323,13 +321,13 @@ export default function App() {
   const shell = (resource: Resource) => addTerminal(resource.name, `deck shell ${resource.name} --engine ${engine}\r`);
 
   const cleanImage = async (resource: Resource) => {
-    if (await confirm(`删除镜像快照 ${resource.name}？此操作不可撤销。`, { kind: "warning" })) {
+    if (await confirm(`删除镜像快照 ${resource.name}？此操作不可撤销。`, { kind: "warning", okLabel: "确定", cancelLabel: "取消" })) {
       void run(buildImageCleanArgs(resource.name, engine));
     }
   };
 
   const cleanCustom = async (resource: Resource) => {
-    if (await confirm(`删除自定义配置 ${resource.name}？此操作不可撤销。`, { kind: "warning" })) {
+    if (await confirm(`删除自定义配置 ${resource.name}？此操作不可撤销。`, { kind: "warning", okLabel: "确定", cancelLabel: "取消" })) {
       void run(buildCustomCleanArgs(resource.name));
     }
   };
@@ -389,10 +387,7 @@ export default function App() {
           <div className="empty-state">
             <h2>打开需要容器管理的项目</h2>
             <p>请选择项目根目录然后点打开按钮。比如项目 demo，你的项目路径是 path/to/demo/README.md，你要选 demo 目录。</p>
-            <div className="project-form">
-              <input value={projectPathInput} onChange={(event) => setProjectPathInput(event.target.value)} placeholder="项目目录绝对路径" />
-              <button className="primary" disabled={!projectPathInput.trim()} onClick={() => void loadProject(projectPathInput.trim())}>加载</button>
-            </div>
+            <button className="primary" onClick={() => void chooseProject()}>打开项目</button>
           </div>
         ) : (
           <div className="workbench">
