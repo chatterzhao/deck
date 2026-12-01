@@ -28,3 +28,24 @@ export function buildImageCleanArgs(name: string, engine: string): string[] {
 export function buildCustomCleanArgs(name: string): string[] {
   return ["custom", "clean", name, "--yes"];
 }
+
+export function buildCustomCreateArgs(name: string, template: string): string[] {
+  // 第二个参数是模板前缀筛选；传入完整模板名时只会匹配唯一模板
+  return ["custom", "create", name, template];
+}
+
+export function buildPsArgs(engine: string): string[] {
+  return ["ps", "--all", "--engine", engine];
+}
+
+export function buildContainerStatusArgs(engine: string): string[] {
+  return ["ps", "--engine", engine];
+}
+
+export function buildImagesInfoArgs(name: string): string[] {
+  return ["images", "info", name];
+}
+
+export function buildCustomEditArgs(name: string): string[] {
+  return ["custom", "edit", name];
+}

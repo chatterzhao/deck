@@ -2,23 +2,25 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import TerminalPanel from "./TerminalPanel";
-import { buildCustomCleanArgs, buildImageCleanArgs, buildLifecycleArgs, buildStartArgs } from "./commands";
-
-type Resource = {
-  name: string;
-  path: string;
-  kind: string;
-  complete: boolean;
-  containerName?: string;
-};
-
-type Snapshot = {
-  root: string;
-  config?: unknown;
-  templates: Resource[];
-  custom: Resource[];
-  images: Resource[];
-};
+import { FileEditor, FileList, LayerSection, ResourceCard, TerminalHint } from "./components";
+import {
+  buildCustomCreateArgs,
+  buildCustomEditArgs,
+  buildImagesInfoArgs,
+  buildLifecycleArgs,
+  buildPsArgs,
+  buildStartArgs,
+  buildImageCleanArgs,
+  buildCustomCleanArgs,
+} from "./commands";
+import {
+  buildGitHint,
+  buildTemplateOverrideHint,
+  resolveUpstream,
+  type Layer,
+  type Resource,
+  type Snapshot,
+} from "./domain";
 
 type DeckInfo = { path: string; version: string };
 type DesktopSettings = { cliPath?: string | null; engine?: string | null };
@@ -28,6 +30,9 @@ type OperationMessage =
   | { kind: "stderr"; operationId: string; line: string }
   | { kind: "exit"; operationId: string; code: number };
 type TerminalTab = { id: string; label: string; cwd: string; command: string | null };
+type FileSelection = { layer: Layer; name: string; file: string };
+
+const layerOf = (layer: Layer): string => layer;
 
 export default function App() {
   const [deck, setDeck] = useState<DeckInfo | null>(null);
@@ -42,7 +47,12 @@ export default function App() {
   const [terminalOpen, setTerminalOpen] = useState(true);
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
-  const [mirror, setMirror] = useState("");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<FileSelection | null>(null);
+  const [fileContent, setFileContent] = useState("");
+  const [fileDirty, setFileDirty] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
+  const [createName, setCreateName] = useState("");
   const operationRef = useRef<string | null>(null);
   const operationChannels = useRef(new Set<Channel<OperationMessage>>());
   const terminalWriters = useRef(new Map<string, (command: string) => void>());
@@ -101,6 +111,9 @@ export default function App() {
       setProject(snapshot);
       setProjectPathInput(path);
       setProjectError(null);
+      setExpandedId(null);
+      setSelection(null);
+      setHint(null);
       const id = crypto.randomUUID();
       setTabs([{ id, label: "Shell", cwd: path, command: null }]);
       setActiveTabId(id);
@@ -152,6 +165,64 @@ export default function App() {
     }
   };
 
+  const toggleResource = (id: string) => {
+    setExpandedId((current) => current === id ? null : id);
+    setSelection(null);
+    setFileContent("");
+    setFileDirty(false);
+    setHint(null);
+  };
+
+  const selectFile = async (next: FileSelection) => {
+    if (!project) return;
+    setSelection(next);
+    setFileDirty(false);
+    setHint(null);
+    try {
+      const text = await invoke<string>("read_config_file", {
+        root: project.root,
+        layer: layerOf(next.layer),
+        name: next.name,
+        file: next.file,
+      });
+      setFileContent(text);
+    } catch (error) {
+      setFileContent("");
+      setProjectError(String(error));
+    }
+  };
+
+  const saveFile = async () => {
+    if (!project || !selection) return;
+    try {
+      await invoke("write_config_file", {
+        root: project.root,
+        layer: layerOf(selection.layer),
+        name: selection.name,
+        file: selection.file,
+        content: fileContent,
+      });
+      setFileDirty(false);
+      await refresh();
+      setHint(buildGitHint(selection.name, selection.file));
+    } catch (error) {
+      setProjectError(String(error));
+    }
+  };
+
+  const sendHint = () => {
+    if (!hint) return;
+    const command = `${hint}\r`;
+    const activeId = activeTabId ?? tabs.at(-1)?.id;
+    const writer = activeId ? terminalWriters.current.get(activeId) : null;
+    if (writer) {
+      writer(command);
+    } else {
+      addTerminal("终端提示", command);
+    }
+    setHint(null);
+  };
+
   const start = (resource: Resource) => {
     const kind = resource.kind === "image" ? "image" : resource.kind === "custom" ? "custom" : "template";
     void run(buildStartArgs(kind, resource.name, engine));
@@ -160,15 +231,22 @@ export default function App() {
   const shell = (resource: Resource) => addTerminal(resource.name, `deck shell ${resource.name} --engine ${engine}\r`);
 
   const cleanImage = async (resource: Resource) => {
-    if (await confirm(`Delete ${resource.name}? This cannot be undone.`, { kind: "warning" })) {
+    if (await confirm(`删除镜像快照 ${resource.name}？此操作不可撤销。`, { kind: "warning" })) {
       void run(buildImageCleanArgs(resource.name, engine));
     }
   };
 
   const cleanCustom = async (resource: Resource) => {
-    if (await confirm(`Delete ${resource.name}? This cannot be undone.`, { kind: "warning" })) {
+    if (await confirm(`删除自定义配置 ${resource.name}？此操作不可撤销。`, { kind: "warning" })) {
       void run(buildCustomCleanArgs(resource.name));
     }
+  };
+
+  const createCustom = (template: string) => {
+    const name = createName.trim();
+    if (!name) return;
+    void run(buildCustomCreateArgs(name, template));
+    setCreateName("");
   };
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs.at(-1);
@@ -178,106 +256,189 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">D</span><div><strong>Deck</strong><small>Desktop</small></div></div>
         <nav>
-          <button className="nav-item active">Overview</button>
-          <button className="nav-item" onClick={() => setTerminalOpen(true)}>Terminal</button>
-          <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>Doctor</button>
+          <button className="nav-item active">工作台</button>
+          <button className="nav-item" onClick={() => setTerminalOpen(true)}>终端</button>
+          <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>诊断</button>
         </nav>
-        <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "Deck CLI not found"}</div>
+        <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "未找到 Deck CLI"}</div>
       </aside>
 
       <section className="workspace">
         <header className="topbar">
-          <div><p className="eyebrow">PROJECT</p><h1>{project ? project.root.split(/[\\/]/).pop() : "Choose a project"}</h1></div>
+          <div><p className="eyebrow">PROJECT</p><h1>{project ? project.root.split(/[\\/]/).pop() : "选择项目"}</h1></div>
           <div className="topbar-actions">
             <select value={engine} onChange={(event) => { const next = event.target.value; setEngine(next); void saveSettings(next); }}>
               <option value="podman">Podman</option><option value="docker">Docker</option><option value="kiri">Kiri</option>
             </select>
-            <button className="secondary" onClick={() => void refresh()} disabled={!project}>Refresh</button>
-            <button className="primary" onClick={() => void chooseProject()}>Open project</button>
+            <button className="secondary" onClick={() => void refresh()} disabled={!project}>刷新</button>
+            <button className="primary" onClick={() => void chooseProject()}>打开项目</button>
           </div>
         </header>
 
-        {deckError && <div className="error-banner">{deckError}<button onClick={() => void loadDeck(cliPath)}>Retry</button></div>}
-        {projectError && <div className="error-banner">{projectError}<button onClick={() => setProjectError(null)}>Dismiss</button></div>}
+        {deckError && <div className="error-banner">{deckError}<button onClick={() => void loadDeck(cliPath)}>重试</button></div>}
+        {projectError && <div className="error-banner">{projectError}<button onClick={() => setProjectError(null)}>关闭</button></div>}
 
-        <div className="content-grid">
-          <section className="panel overview">
-            <div className="panel-heading"><div><p className="eyebrow">WORKSPACE</p><h2>Environment overview</h2></div><button className="secondary" onClick={() => void run(["doctor", "--engine", engine])} disabled={!project || busy}>Run doctor</button></div>
-            <div className="stats">
-              <Stat label="Images" value={project?.images.length ?? 0} />
-              <Stat label="Custom" value={project?.custom.length ?? 0} />
-              <Stat label="Templates" value={project?.templates.length ?? 0} />
+        {!project ? (
+          <div className="empty-state">
+            <h2>打开一个已初始化 Deck 的项目</h2>
+            <p>桌面端读取 .deck 目录，不会替你创建配置。首次使用请在终端运行 <code>deck start</code>。</p>
+            <div className="project-form">
+              <input value={projectPathInput} onChange={(event) => setProjectPathInput(event.target.value)} placeholder="项目目录绝对路径" />
+              <button className="primary" disabled={!projectPathInput.trim()} onClick={() => void loadProject(projectPathInput.trim())}>加载</button>
             </div>
-            <div className="project-path">{project?.root ?? "No project selected"}</div>
-            <div className="project-form"><input value={projectPathInput} onChange={(event) => setProjectPathInput(event.target.value)} placeholder="Project folder path" /><button className="secondary" disabled={!projectPathInput.trim()} onClick={() => void loadProject(projectPathInput.trim())}>Load path</button></div>
-          </section>
-
-          <section className="panel settings">
-            <div className="panel-heading"><div><p className="eyebrow">CLI</p><h2>Connection</h2></div></div>
-            <label>Deck executable<input value={cliPath} onChange={(event) => setCliPath(event.target.value)} placeholder="Auto-detected deck path" /></label>
-            <button className="secondary" onClick={async () => { if (await loadDeck(cliPath)) await saveSettings(engine, cliPath); }}>Test & save</button>
-            {deck && <p className="muted">{deck.version}</p>}
-          </section>
-        </div>
-
-        <section className="panel environments">
-          <div className="panel-heading"><div><p className="eyebrow">RESOURCES</p><h2>Environments</h2></div></div>
-          {!project ? <div className="empty">Open a project to load its Deck configuration.</div> : (
-            <div className="resource-columns">
-              <ResourceColumn title="Images" resources={project.images} onStart={start} onStop={(name) => void run(buildLifecycleArgs("stop", name, engine))} onRestart={(name) => void run(buildLifecycleArgs("restart", name, engine))} onLogs={(name) => void run(buildLifecycleArgs("logs", name, engine))} onShell={shell} onClean={cleanImage} busy={busy} />
-              <ResourceColumn title="Custom" resources={project.custom} onStart={start} onClean={cleanCustom} busy={busy} />
-              <ResourceColumn title="Templates" resources={project.templates} onStart={start} busy={busy} />
-            </div>
-          )}
-          <div className="template-actions">
-            <button className="secondary" disabled={!project || busy} onClick={() => void run(["templates", "update"])}>Update templates</button>
-            <button className="secondary" disabled={!project || busy} onClick={() => void run(["templates", "sync"])}>Sync templates</button>
-            <button className="danger" disabled={!project || busy} onClick={async () => { if (await confirm("Clear local template cache?", { kind: "warning" })) void run(["templates", "clean", "--yes"]); }}>Clean templates</button>
           </div>
-        </section>
+        ) : (
+          <div className="workbench">
+            <div className="workbench-intro">
+              <div><strong>{project.root}</strong><p>按「运行实例 → 可编辑配置 → 上游模板」的顺序查看。点击条目展开文件与操作。</p></div>
+              <div className="intro-actions">
+                <button className="secondary" disabled={busy} onClick={() => void run(buildPsArgs(engine))}>查询容器状态</button>
+                <button className="secondary" onClick={() => void loadDeck(cliPath)}>检测 CLI</button>
+              </div>
+            </div>
 
-        <section className="panel registry-panel">
-          <div className="panel-heading"><div><p className="eyebrow">NETWORK</p><h2>Registry mirror</h2></div><button className="secondary" disabled={!project || busy} onClick={() => void run(["registry", "status"])}>Status</button></div>
-          <div className="registry-form"><input value={mirror} onChange={(event) => setMirror(event.target.value)} placeholder="docker.m.daocloud.io" /><button className="primary" disabled={!project || busy || !mirror.trim()} onClick={() => void run(["registry", "configure", mirror.trim(), "--yes", "--no-interactive"])}>Configure</button></div>
-        </section>
+            <LayerSection
+              eyebrow="RUNTIME · 只读快照"
+              title="运行实例 Images"
+              description="每次构建生成一份配置快照，与镜像/容器一一对应。此处只读，避免快照与真实运行环境脱节。"
+              count={project.images.length}
+            >
+              {project.images.length === 0 ? <p className="muted">尚无构建快照。运行 deck start 生成。</p> : project.images.map((image) => {
+                const upstream = resolveUpstream(image, project.custom);
+                const id = `images:${image.name}`;
+                return (
+                  <ResourceCard key={id} resource={image} expanded={expandedId === id} onToggle={() => toggleResource(id)}>
+                    <div className="lineage">
+                      <span className="lineage-label">上游</span>
+                      {upstream.customName ? (
+                        <span className={upstream.resolved ? "lineage-value" : "lineage-value missing"}>
+                          {upstream.customName}{upstream.resolved ? "（当前项目可编辑配置）" : "（该配置不在当前项目）"}
+                        </span>
+                      ) : <span className="lineage-value missing">元数据未记录来源</span>}
+                    </div>
+                    <div className="detail-grid">
+                      <div>
+                        <p className="detail-title">配置快照（只读）</p>
+                        <FileList files={image.files} selected={selection?.name === image.name ? selection.file : null} onSelect={(file) => void selectFile({ layer: "images", name: image.name, file })} />
+                      </div>
+                      <div>
+                        <p className="detail-title">操作</p>
+                        <div className="action-row">
+                          <button className="primary" disabled={busy} onClick={() => start(image)}>启动</button>
+                          <button disabled={busy} onClick={() => void run(buildLifecycleArgs("stop", image.name, engine))}>停止</button>
+                          <button disabled={busy} onClick={() => void run(buildLifecycleArgs("restart", image.name, engine))}>重启</button>
+                          <button disabled={busy} onClick={() => void run(buildLifecycleArgs("logs", image.name, engine))}>日志</button>
+                          <button disabled={busy} onClick={() => shell(image)}>Shell</button>
+                          <button disabled={busy} onClick={() => void run(buildImagesInfoArgs(image.name))}>详情</button>
+                        </div>
+                        <p className="hint">实时容器状态由 <code>deck ps</code> 给出，上方「查询容器状态」可查看。</p>
+                      </div>
+                    </div>
+                    {selection?.layer === "images" && selection.name === image.name && (
+                      <FileEditor value={fileContent} dirty={false} readOnly onChange={() => {}} onSave={() => {}} />
+                    )}
+                  </ResourceCard>
+                );
+              })}
+            </LayerSection>
 
-        <section className="panel output-panel">
-          <div className="panel-heading"><div><p className="eyebrow">OPERATIONS</p><h2>Command output</h2></div>{busy && operationRef.current && <button className="secondary" onClick={() => operationRef.current && void invoke("cancel_operation", { operationId: operationRef.current })}>Cancel</button>}</div>
-          <pre className="output" ref={outputRef}>{lines.length ? lines.map((line, index) => <span key={index} className={line.stream}>{line.text}{"\n"}</span>) : "Command output will appear here."}</pre>
-        </section>
+            <LayerSection
+              eyebrow="EDITABLE · 用户配置"
+              title="可编辑配置 Custom"
+              description="你的配置在此编辑并保存。建议纳入 git 跟踪；Deck 未封装提交命令，保存后给出终端命令。"
+              count={project.custom.length}
+            >
+              {project.custom.length === 0 ? <p className="muted">尚无自定义配置。可从下方模板派生。</p> : project.custom.map((item) => {
+                const id = `custom:${item.name}`;
+                return (
+                  <ResourceCard key={id} resource={item} expanded={expandedId === id} onToggle={() => toggleResource(id)}>
+                    <div className="detail-grid">
+                      <div>
+                        <p className="detail-title">配置文件</p>
+                        <FileList files={item.files} selected={selection?.name === item.name ? selection.file : null} onSelect={(file) => void selectFile({ layer: "custom", name: item.name, file })} />
+                      </div>
+                      <div>
+                        <p className="detail-title">操作</p>
+                        <div className="action-row">
+                          <button className="primary" disabled={busy} onClick={() => start(item)}>构建启动</button>
+                          <button disabled={busy} onClick={() => void run(buildCustomEditArgs(item.name))}>查看路径</button>
+                          <button className="danger" disabled={busy} onClick={() => void cleanCustom(item)}>删除</button>
+                        </div>
+                      </div>
+                    </div>
+                    {selection?.layer === "custom" && selection.name === item.name && (
+                      <FileEditor
+                        value={fileContent}
+                        dirty={fileDirty}
+                        readOnly={false}
+                        onChange={(value) => { setFileContent(value); setFileDirty(true); }}
+                        onSave={() => void saveFile()}
+                      />
+                    )}
+                  </ResourceCard>
+                );
+              })}
+            </LayerSection>
+
+            <LayerSection
+              eyebrow="UPSTREAM · 远程模板"
+              title="上游模板 Templates"
+              description="模板由远程仓库同步，每次 start 覆盖，不能直接编辑。派生到 Custom 后再修改。"
+              count={project.templates.length}
+            >
+              <div className="template-toolbar">
+                <input value={createName} onChange={(event) => setCreateName(event.target.value)} placeholder="新配置名称，例如 my-node" />
+                <span className="hint">选择模板后点击「派生到 Custom」</span>
+              </div>
+              {project.templates.length === 0 ? <p className="muted">未找到模板。可在终端运行 deck templates update。</p> : project.templates.map((item) => {
+                const id = `templates:${item.name}`;
+                return (
+                  <ResourceCard key={id} resource={item} expanded={expandedId === id} onToggle={() => toggleResource(id)}>
+                    <div className="detail-grid">
+                      <div>
+                        <p className="detail-title">模板文件（只读）</p>
+                        <FileList files={item.files} selected={selection?.name === item.name ? selection.file : null} onSelect={(file) => void selectFile({ layer: "templates", name: item.name, file })} />
+                      </div>
+                      <div>
+                        <p className="detail-title">操作</p>
+                        <div className="action-row">
+                          <button className="primary" disabled={busy || !createName.trim()} onClick={() => createCustom(item.name)}>派生到 Custom</button>
+                          <button disabled={busy} onClick={() => void run(["templates", "update"])}>更新模板</button>
+                          <button disabled={busy} onClick={() => setHint(buildTemplateOverrideHint(item.name))}>如何在终端使用</button>
+                        </div>
+                      </div>
+                    </div>
+                    {selection?.layer === "templates" && selection.name === item.name && (
+                      <FileEditor value={fileContent} dirty={false} readOnly onChange={() => {}} onSave={() => {}} />
+                    )}
+                  </ResourceCard>
+                );
+              })}
+            </LayerSection>
+
+            {hint && <TerminalHint command={hint} onSend={sendHint} />}
+
+            <section className="panel output-panel">
+              <div className="panel-heading">
+                <div><p className="eyebrow">OPERATIONS</p><h2>命令输出</h2></div>
+                {busy && operationRef.current && <button className="secondary" onClick={() => operationRef.current && void invoke("cancel_operation", { operationId: operationRef.current })}>取消</button>}
+              </div>
+              <pre className="output" ref={outputRef}>{lines.length ? lines.map((line, index) => <span key={index} className={line.stream}>{line.text}{"\n"}</span>) : "命令输出与退出码显示在这里。"}</pre>
+            </section>
+          </div>
+        )}
       </section>
 
       {terminalOpen && project && <section className="terminal-drawer">
         <div className="terminal-toolbar">
-          <strong>Terminal</strong>
+          <strong>终端</strong>
           <div className="terminal-tabs">{tabs.map((tab) => <button key={tab.id} className={tab.id === activeTab?.id ? "active" : ""} onClick={() => setActiveTabId(tab.id)}>{tab.label}</button>)}</div>
           <button onClick={() => addTerminal()}>+</button>
-          {activeTab && <button onClick={() => closeTerminal(activeTab.id)}>Close tab</button>}
-          <button onClick={() => setTerminalOpen(false)}>Hide</button>
+          {activeTab && <button onClick={() => closeTerminal(activeTab.id)}>关闭标签</button>}
+          <button onClick={() => setTerminalOpen(false)}>隐藏</button>
         </div>
         {activeTab && <TerminalPanel key={activeTab.id} cwd={activeTab.cwd} command={activeTab.command} onReady={(writer) => terminalWriters.current.set(activeTab.id, writer)} />}
       </section>}
     </main>
   );
-}
-
-function Stat({ label, value }: { label: string; value: number }) {
-  return <div className="stat"><strong>{value}</strong><span>{label}</span></div>;
-}
-
-function ResourceColumn({ title, resources, onStart, onStop, onRestart, onLogs, onShell, onClean, busy }: {
-  title: string;
-  resources: Resource[];
-  onStart: (resource: Resource) => void;
-  onStop?: (name: string) => void;
-  onRestart?: (name: string) => void;
-  onLogs?: (name: string) => void;
-  onShell?: (resource: Resource) => void;
-  onClean?: (resource: Resource) => void;
-  busy: boolean;
-}) {
-  return <div className="resource-column"><h3>{title}<span>{resources.length}</span></h3>{resources.length === 0 ? <p className="muted">None</p> : resources.map((resource) => <article className="resource" key={resource.path}>
-    <div><strong>{resource.name}</strong><small>{resource.complete ? "Ready" : "Missing files"}{resource.containerName ? ` · ${resource.containerName}` : ""}</small></div>
-    <div className="resource-actions"><button disabled={busy} onClick={() => onStart(resource)}>Start</button>{onStop && <button disabled={busy} onClick={() => onStop(resource.name)}>Stop</button>}{onRestart && <button disabled={busy} onClick={() => onRestart(resource.name)}>Restart</button>}{onLogs && <button disabled={busy} onClick={() => onLogs(resource.name)}>Logs</button>}{onShell && <button disabled={busy} onClick={() => onShell(resource)}>Shell</button>}{onClean && <button className="danger" disabled={busy} onClick={() => onClean(resource)}>Clean</button>}</div>
-  </article>)}</div>;
 }

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { buildCustomCleanArgs, buildImageCleanArgs, buildLifecycleArgs, buildStartArgs } from "./commands";
+import {
+  buildCustomCleanArgs,
+  buildCustomCreateArgs,
+  buildCustomEditArgs,
+  buildImagesInfoArgs,
+  buildImageCleanArgs,
+  buildLifecycleArgs,
+  buildPsArgs,
+  buildStartArgs,
+} from "./commands";
 
 describe("desktop Deck command construction", () => {
   it("builds an image start command", () => {
@@ -28,5 +37,17 @@ describe("desktop Deck command construction", () => {
       "images", "clean", "--name", "demo-dev", "--yes", "--engine", "podman",
     ]);
     expect(buildCustomCleanArgs("my-node")).toEqual(["custom", "clean", "my-node", "--yes"]);
+  });
+
+  it("builds read-only inspection commands", () => {
+    expect(buildPsArgs("podman")).toEqual(["ps", "--all", "--engine", "podman"]);
+    expect(buildImagesInfoArgs("demo-dev")).toEqual(["images", "info", "demo-dev"]);
+    expect(buildCustomEditArgs("my-node")).toEqual(["custom", "edit", "my-node"]);
+  });
+
+  it("uses the template name as the custom create filter", () => {
+    expect(buildCustomCreateArgs("my-node", "nodejs-default")).toEqual([
+      "custom", "create", "my-node", "nodejs-default",
+    ]);
   });
 });
