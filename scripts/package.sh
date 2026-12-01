@@ -131,6 +131,13 @@ for PLATFORM in "${PLATFORMS[@]}"; do
         # 复制可执行文件到PKG根目录
         cp "$PLATFORM_BUILD_DIR/Deck.Console" "$PKG_ROOT_DIR/usr/local/bin/deck"
         chmod +x "$PKG_ROOT_DIR/usr/local/bin/deck"
+
+        # 可选：用 Apple Developer ID 签名并公证二进制。
+        # 默认关闭，避免 CI 或没有证书的机器失败。凭证只从钥匙串 profile 读取。
+        if [[ "${DECK_MACOS_SIGN:-0}" == "1" ]]; then
+            echo "🔏 签名并公证 $PKG_ROOT_DIR/usr/local/bin/deck ..."
+            ./scripts/macos-sign-notarize.sh "$PKG_ROOT_DIR/usr/local/bin/deck"
+        fi
         
         # 创建postinstall脚本
         cat > "$PKG_SCRIPTS_DIR/postinstall" << 'PKGEOF'
@@ -221,13 +228,27 @@ PKGEOF
         BUILD_NUMBER=${BUILD_NUMBER:-$(date +"%Y%m%d%H%M%S")}
         PACKAGE_ID="com.deck.deck"
         
-        pkgbuild \
-            --root "$PKG_ROOT_DIR" \
-            --scripts "$PKG_SCRIPTS_DIR" \
-            --identifier "$PACKAGE_ID" \
-            --version "$VERSION" \
-            --install-location "/" \
+        PKGBUILD_ARGS=(
+            --root "$PKG_ROOT_DIR"
+            --scripts "$PKG_SCRIPTS_DIR"
+            --identifier "$PACKAGE_ID"
+            --version "$VERSION"
+            --install-location "/"
             "$PKG_PATH"
+        )
+        if [[ -n "${DECK_MACOS_INSTALLER_ID:-}" ]]; then
+            echo "🔏 用 Developer ID Installer 签名 PKG: $DECK_MACOS_INSTALLER_ID"
+            pkgbuild --sign "$DECK_MACOS_INSTALLER_ID" "${PKGBUILD_ARGS[@]}"
+            if command -v xcrun >/dev/null 2>&1 && [[ "${DECK_MACOS_SIGN:-0}" == "1" ]]; then
+                xcrun stapler staple "$PKG_PATH" || echo "⚠️  PKG 装订失败：请先完成公证"
+            fi
+        else
+            pkgbuild "${PKGBUILD_ARGS[@]}"
+            if [[ "${DECK_MACOS_SIGN:-0}" == "1" ]]; then
+                echo "ℹ️  未设置 DECK_MACOS_INSTALLER_ID：二进制已签名公证，但 PKG 本身未签名。"
+                echo "   如需 PKG 也被 Gatekeeper 信任，请申请 Developer ID Installer 证书并设置该变量。"
+            fi
+        fi
         
         # 清理临时目录
         rm -rf "$PKG_BUILD_DIR"
