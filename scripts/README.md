@@ -265,6 +265,28 @@ dist/
 - 可选快速构建模式
 - 自动调用build脚本（如需要）
 
+#### macOS 签名与公证（可选）
+
+默认打包**不签名、不公证**，适用于开发验证；公开分发应启用签名：
+
+```bash
+# 1) 首次：在交互式终端建立 notarytool 钥匙串 profile
+#    App 专用密码从 https://account.apple.com 生成，输入时不回显，不写入任何文件
+DECK_ALLOW_PROFILE_CREATE=1 DECK_NOTARY_PROFILE=DeckNotary \
+  ./scripts/macos-sign-notarize.sh /path/to/deck
+
+# 2) 之后：打包时签名并公证二进制
+DECK_MACOS_SIGN=1 ./scripts/package.sh --version 1.2.0
+
+# 3) 若已申请 Developer ID Installer 证书，可同时签名 PKG 并装订票据
+DECK_MACOS_SIGN=1 DECK_MACOS_INSTALLER_ID="Developer ID Installer: ..." \
+  ./scripts/package.sh --version 1.2.0
+```
+
+`macos-sign-notarize.sh` 使用 Developer ID Application 对二进制签名，提交 zip 给 notarytool 公证，并用 `spctl` 校验结果。zip 不能装订票据，Gatekeeper 对已公证二进制走在线校验。PKG 本身签名需要 **Developer ID Installer** 证书；没有该证书时脚本会明确提示，不会静默产出"看起来正常但被 Gatekeeper 拦截"的包。
+
+App 专用密码、p12 口令只用 `read -s` 从终端读取，不进脚本、不进 git、不出现在命令行参数中。自动化环境缺少 profile 时脚本立即报错，不会等待输入。
+
 ### package.ps1 - Windows 分发包创建
 
 **功能**：创建 Windows MSI 安装包
