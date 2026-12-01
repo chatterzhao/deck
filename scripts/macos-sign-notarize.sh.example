@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# macOS 二进制签名与公证（**入仓的是这份 .example，不入库的是生成的 .sh**）
+#
+# 用法（首次在本机生成脚本）：
+#   cp scripts/macos-sign-notarize.sh.example scripts/macos-sign-notarize.sh
+#   chmod +x scripts/macos-sign-notarize.sh
+#   # 若本机已有可用的 notarytool profile，在本机生成的 .sh 里把 PROFILE 改成它；
+#   # 否则保持 DeckNotary，第一次用下面的命令引导创建（会打开 Apple 账户页）。
+#   DECK_ALLOW_PROFILE_CREATE=1 DECK_NOTARY_PROFILE=DeckNotary \
+#     ./scripts/macos-sign-notarize.sh --check-profile
+#   # 之后签名公证单个二进制：
+#   ./scripts/macos-sign-notarize.sh <binary-path>
+#
+# 打包时启用（package.sh 会自动复用本地 .sh，不存在时从 .example 复制）：
+#   DECK_MACOS_SIGN=1 ./scripts/package.sh --version 1.2.0
+#
+# 前置条件：
+#   - Xcode 命令行工具（xcrun notarytool / stapler）
+#   - 钥匙串中有 Developer ID Application 证书（Team ID 从证书自动读取）
+#   - 钥匙串中有 notarytool keychain profile（缺失时脚本交互式引导创建）
+#
+# 安全硬规矩：
+#   - Apple ID 是个人登录凭据，App 专用密码 / p12 口令是秘密：
+#     都不写进脚本、不进 git、不出现在命令行参数里（ps 能看到）。
+#   - 只在 profile 不存在时交互式询问；已存在的 profile 由 notarytool
+#     从钥匙串自动读取，所以日常打包不会再问密码（AirControl 就是这么做的）。
+#   - 非交互环境缺 profile 时立即报错，不等待输入、不编造凭据。
+set -euo pipefail
+
+log() { printf '%s\n' "$*"; }
+die() { printf '❌ %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"; }
+
+MODE="sign"
+if [[ "${1:-}" == "--check-profile" ]]; then
+    MODE="check-profile"
+    shift
+fi
+BINARY="${1:-}"
+if [[ "$MODE" == "sign" ]]; then
+    [ -n "$BINARY" ] || die "用法: $0 [--check-profile] <binary-path>"
+    [ -f "$BINARY" ] || die "二进制不存在: $BINARY"
+fi
+[ "$(uname -s)" = "Darwin" ] || die "该脚本只适用于 macOS"
+
+need codesign
+need xcrun
+need ditto
+need security
+
+NT="$(xcrun -f notarytool 2>/dev/null || true)"
+STAPLER="$(xcrun -f stapler 2>/dev/null || true)"
+[ -x "$NT" ] || die "找不到 notarytool，请安装 Xcode"
+
+# 本机已有 profile 时，可在生成的 .sh 里改这个默认值或传 DECK_NOTARY_PROFILE。
+PROFILE="${DECK_NOTARY_PROFILE:-DeckNotary}"
+# 可选：本机可填 Team ID（非秘密）；留空则从 Developer ID Application 证书自动读取。
+# Apple ID 是个人登录凭据，不写在这里；首次建 profile 时从终端读入并存入钥匙串。
+TEAM_ID="${DECK_TEAM_ID:-}"
+KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
+APPLE_ACCOUNT_URL="https://account.apple.com"
+
+dev_id() {
+    security find-identity -v -p codesigning 2>/dev/null \
+        | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' \
+        | head -n 1 || true
+}
+
+# Team ID 就在证书名字的括号里，不需要写死在脚本里，也不该写死：
+# 换一个开发者账号时它会跟着证书自动变。
+team_from_id() {
+    printf '%s' "${1:-}" | sed -n 's/.*(\([A-Z0-9]\{6,\}\)).*/\1/p' | head -n 1 || true
+}
+
+verify_profile() {
+    local out rc=0
+    out="$("$NT" history --keychain-profile "$PROFILE" 2>&1)" || rc=$?
+    if printf '%s' "$out" | grep -qiE 'agreement.*(missing|expired)|403.*agreement'; then
+        printf '%s\n' "$out" | head -n 3
+        die 'Apple 开发者协议未签或已过期。请到 https://developer.apple.com/account 接受后重跑。'
+    fi
+    [ "$rc" -eq 0 ] || {
+        printf '%s\n' "$out" | head -n 3
+        die "公证 profile '$PROFILE' 验证失败（退出码 $rc）。凭据错或网络问题；凭据错时删除该 keychain profile 后重跑。"
+    }
+    log "== 复用公证 profile: ${PROFILE}（不再询问密码）=="
+}
+
+explain_app_password() {
+    log '── App 专用密码是什么 ──────────────────────────────'
+    log '它不是你的 Apple ID 登录密码，也不能自己编：是苹果在 account.apple.com'
+    log '为第三方工具单独生成的 16 位密码（形如 xxxx-xxxx-xxxx-xxxx）。'
+    log '生成位置：登录 account.apple.com →「登录与安全 / Sign-In and Security」'
+    log '          →「App 专用密码 / App-Specific Passwords」→「生成」。'
+    log '前提：Apple 账户已开启双重认证，否则看不到这个入口。'
+    log '生成后复制那串密码，粘贴到下面；输入时不显示是正常的。'
+    log '──────────────────────────────────────────────────'
+    if command -v open >/dev/null 2>&1; then
+        log "正在打开 ${APPLE_ACCOUNT_URL}（若没弹出，请手动打开这个网址）。"
+        open "$APPLE_ACCOUNT_URL" || true
+    else
+        log "请手动打开 ${APPLE_ACCOUNT_URL}"
+    fi
+}
+
+create_profile() {
+    if [[ "${DECK_ALLOW_PROFILE_CREATE:-0}" != "1" ]]; then
+        die "公证 profile '$PROFILE' 不存在。请在交互式终端执行：DECK_ALLOW_PROFILE_CREATE=1 DECK_NOTARY_PROFILE=$PROFILE $0 --check-profile，脚本会打开 Apple 账户页并引导创建。自动化环境不要设置这个开关。"
+    fi
+    [ -t 0 ] || die "已允许创建 profile，但当前不是交互式终端，无法安全读取密码。"
+    local apple_id team_id team_default password input
+    explain_app_password
+    read -rp 'Apple ID（本机填写，不写入仓库）: ' apple_id
+    team_default="${TEAM_ID:-$(team_from_id "$ID")}"
+    if [ -n "$team_default" ]; then
+        log "从签名证书检测到 Team ID: $team_default"
+        read -rp "Team ID（直接回车使用检测值）: " input
+        team_id="${input:-$team_default}"
+    else
+        read -rp 'Team ID: ' team_id
+    fi
+    [ -n "$apple_id" ] && [ -n "$team_id" ] || die 'Apple ID / Team ID 不能为空'
+    read -rsp 'App 专用密码（粘贴，不回显）: ' password
+    echo
+    "$NT" store-credentials "$PROFILE" \
+        --apple-id "$apple_id" --team-id "$team_id" --password "$password" \
+        --keychain "$KEYCHAIN"
+    unset apple_id team_id team_default password input
+    verify_profile
+}
+
+ensure_profile() {
+    local out rc=0
+    out="$("$NT" history --keychain-profile "$PROFILE" 2>&1)" || rc=$?
+    case "$out" in
+        *"No Keychain password item found"*|*"keychain password item"*)
+            create_profile
+            return
+            ;;
+    esac
+    verify_profile
+}
+
+ID="$(dev_id)"
+[ -n "$ID" ] || die "钥匙串中未找到 Developer ID Application 证书。请从 Apple Developer 下载 .p12 并导入登录钥匙串。"
+log "== 签名身份: $ID =="
+
+ensure_profile
+
+if [[ "$MODE" == "check-profile" ]]; then
+    log "✅ profile '$PROFILE' 可用"
+    exit 0
+fi
+
+ZIP="${BINARY%.*}-notarized.zip"
+log "== codesign: $BINARY =="
+codesign --force --sign "$ID" --options runtime --timestamp "$BINARY"
+codesign --verify --strict --verbose=2 "$BINARY"
+
+log "== 提交公证: $ZIP =="
+rm -f "$ZIP"
+ditto -c -k --keepParent "$BINARY" "$ZIP"
+SUBMISSION="$("$NT" submit "$ZIP" --keychain-profile "$PROFILE" --wait 2>&1)" || {
+    printf '%s\n' "$SUBMISSION" | tail -n 20
+    die '公证提交失败。'
+}
+printf '%s\n' "$SUBMISSION" | tail -n 8
+
+if ! printf '%s' "$SUBMISSION" | grep -q 'status: Accepted'; then
+    SUB_ID="$(printf '%s' "$SUBMISSION" | sed -n 's/.*id: "\([^"]*\)".*/\1/p' | head -n 1)"
+    [ -n "$SUB_ID" ] && "$NT" log "$SUB_ID" --keychain-profile "$PROFILE" | tail -n 30
+    die '公证未通过，见上方日志。'
+fi
+
+# zip 不能装订票据；Gatekeeper 对已公证的 Developer ID 二进制走在线校验。
+log "== Gatekeeper 校验 =="
+if spctl -a -vvv -t execute "$BINARY" 2>&1 | grep -q 'Notarized Developer ID'; then
+    log "✅ 已签名并公证: $BINARY"
+else
+    spctl -a -vvv -t execute "$BINARY" 2>&1 | tail -n 5
+    die 'Gatekeeper 未确认公证结果。'
+fi
+
+log "分发包: $ZIP"
+[ -x "$STAPLER" ] && log "提示: .pkg 需 Developer ID Installer 证书签名后可用 stapler 装订。"

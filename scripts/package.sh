@@ -32,6 +32,9 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "说明:"
             echo "  • 每次运行会自动清理分发目录，确保输出干净"
+            echo "  • macOS 签名公证（默认关闭）：DECK_MACOS_SIGN=1 ./scripts/package.sh"
+            echo "  • 本机 notary profile：DECK_NOTARY_PROFILE=<钥匙串profile名>（默认 DeckNotary）"
+            echo "  • PKG 签名（需 Developer ID Installer 证书）：DECK_MACOS_INSTALLER_ID=<证书名>"
             echo ""
             echo "示例:"
             echo "  $0                      # 生产打包，AOT优化，自动清理"
@@ -134,9 +137,21 @@ for PLATFORM in "${PLATFORMS[@]}"; do
 
         # 可选：用 Apple Developer ID 签名并公证二进制。
         # 默认关闭，避免 CI 或没有证书的机器失败。凭证只从钥匙串 profile 读取。
+        # 入仓的是 macos-sign-notarize.sh.example；本地 .sh 由 .gitignore 忽略，
+        # 首次使用时从 example 复制，开发者可在本机 .sh 里填自己的 notary profile。
         if [[ "${DECK_MACOS_SIGN:-0}" == "1" ]]; then
+            SIGN_SCRIPT="scripts/macos-sign-notarize.sh"
+            if [[ ! -x "$SIGN_SCRIPT" ]]; then
+                if [[ ! -f "$SIGN_SCRIPT.example" ]]; then
+                    echo "❌ 缺少 $SIGN_SCRIPT.example，无法生成签名脚本"
+                    exit 1
+                fi
+                cp "$SIGN_SCRIPT.example" "$SIGN_SCRIPT"
+                chmod +x "$SIGN_SCRIPT"
+                echo "ℹ️  已从 $SIGN_SCRIPT.example 生成本机 $SIGN_SCRIPT（已被 git 忽略）"
+            fi
             echo "🔏 签名并公证 $PKG_ROOT_DIR/usr/local/bin/deck ..."
-            ./scripts/macos-sign-notarize.sh "$PKG_ROOT_DIR/usr/local/bin/deck"
+            "$SIGN_SCRIPT" "$PKG_ROOT_DIR/usr/local/bin/deck"
         fi
         
         # 创建postinstall脚本
