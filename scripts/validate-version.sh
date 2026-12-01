@@ -8,6 +8,29 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
+# 判断版本 $1 是否大于或等于 $2。按 major.minor.patch 逐段数值比较，
+# 不依赖 sort -V，避免不同平台排序实现差异带来的误判。
+version_greater_or_equal() {
+    local IFS='.'
+    local -a left=($1) right=($2)
+    local i
+
+    for i in 0 1 2; do
+        local a="${left[$i]:-0}"
+        local b="${right[$i]:-0}"
+
+        if (( a > b )); then
+            return 0
+        fi
+
+        if (( a < b )); then
+            return 1
+        fi
+    done
+
+    return 0
+}
+
 echo -e "${YELLOW}🔍 验证版本一致性...${NC}"
 
 # 获取当前目录
@@ -44,7 +67,7 @@ if [[ $# -gt 0 ]]; then
     LATEST_VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo "1.0.0")
     echo -e "📊 最新的 Git tag 版本: v$LATEST_VERSION"
     
-    if [[ "$(printf '%s\n' "$LATEST_VERSION" "$NEW_VERSION_CLEAN" | sort -V | head -n1)" != "$LATEST_VERSION" ]] || [[ "$LATEST_VERSION" == "$NEW_VERSION_CLEAN" ]]; then
+    if version_greater_or_equal "$NEW_VERSION_CLEAN" "$LATEST_VERSION"; then
         echo -e "${GREEN}✅ 新版本 $NEW_VERSION_CLEAN 大于或等于当前版本 $LATEST_VERSION${NC}"
     else
         echo -e "${RED}❌ 新版本 $NEW_VERSION_CLEAN 小于当前版本 $LATEST_VERSION${NC}"
