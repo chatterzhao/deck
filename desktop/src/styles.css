@@ -570,3 +570,6 @@ button.mini.primary { background: var(--node-custom-border); color: #fff; border
 .project-card h2 { margin: 0; font-size: 15px; }
 .project-configs { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge-readonly { font-size: 11px; padding: 2px 8px; border-radius: 5px; color: var(--muted); border: 0.5px solid var(--border); }
+button.mini.danger { color: var(--danger); border-color: var(--danger-border); }
+.modal > button { text-align: left; padding: 10px 12px; }
+.modal > button small { color: var(--muted); }

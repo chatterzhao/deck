@@ -13,11 +13,12 @@ type Props = {
   onRestart: (name: string) => void;
   onLogs: (name: string) => void;
   onFocus: (imageName: string) => void;
+  onDelete: (container: string, image: string) => void;
 };
 
 /** kiri 风格容器列表：按项目分组，显示容器名 + images 快照名 + 状态 + 行内操作。 */
 export default function ContainerListView(props: Props) {
-  const { snapshot, busy, lang, onStart, onStop, onRestart, onLogs, onFocus } = props;
+  const { snapshot, busy, lang, onStart, onStop, onRestart, onLogs, onFocus, onDelete } = props;
   const t = (key: string) => translate(lang, key);
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -79,6 +80,8 @@ export default function ContainerListView(props: Props) {
                       <button className="small" disabled={busy} onClick={() => onRestart(image.name)}>{t("restart")}</button>
                       <button className="small" disabled={busy} onClick={() => onLogs(image.name)}>{t("logs")}</button>
                       <button className="small" disabled={busy} onClick={() => onFocus(image.name)}>{t("containers.viewConfig")}</button>
+                      <button className="small" disabled={busy} onClick={() => onStart(image.name)}>{t("image.rebuildStart")}</button>
+                      <button className="small danger" disabled={busy} onClick={() => onDelete(image.containerName ?? `deck_${image.name}`, image.name)}>{t("delete")}</button>
                     </div>
                   </article>
                 );

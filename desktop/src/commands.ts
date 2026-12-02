@@ -88,3 +88,21 @@ export function buildTemplateUseArgs(name: string, template: string): string[] {
 export function buildTemplatesUpdateArgs(): string[] {
   return ["templates", "update"];
 }
+
+/** 删除容器；removeImage 时连带删除容器镜像（不动 .deck/images 配置快照）。 */
+export function buildRmArgs(containerName: string, engine: string, removeImage: boolean): string[] {
+  return [
+    "rm", containerName, "--force",
+    ...(removeImage ? ["--remove-image"] : []),
+    "--engine", engine,
+  ];
+}
+
+/** 清理 images 配置快照；configOnly 时只删配置目录，不查容器/镜像。 */
+export function buildImagesCleanArgs(imageName: string, engine: string, configOnly: boolean): string[] {
+  return [
+    "images", "clean", "--name", imageName, "--yes",
+    ...(configOnly ? ["--config-only"] : []),
+    "--engine", engine,
+  ];
+}

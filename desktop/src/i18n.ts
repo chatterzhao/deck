@@ -165,6 +165,16 @@ const zh: Dict = {
   "settings.syncing": "同步中…",
   "sync.hint": "正在从 Deck 官方仓库同步模板…",
   "sync.done": "模板已同步。",
+
+  "delete.title": "删除容器",
+  "delete.desc": "选择删除范围。images 配置快照可保留，之后能从它重新构建启动容器。",
+  "delete.containerOnly": "仅删除容器",
+  "delete.containerOnlyDesc": "停止并删除容器，保留 images 快照与容器镜像。",
+  "delete.withImage": "删除容器与容器镜像",
+  "delete.withImageDesc": "删除容器及引擎中的镜像，保留 .deck/images 配置快照。",
+  "delete.withSnapshot": "删除容器并清理 images 配置",
+  "delete.withSnapshotDesc": "删除容器，同时删除 .deck/images/<名> 配置快照。此操作不可撤销。",
+  "image.rebuildStart": "从快照构建启动",
   // 输出与终端
   "output.title": "命令输出",
   "output.empty": "命令输出与退出码显示在这里。",
@@ -327,6 +337,15 @@ const en: Dict = {
   "settings.syncing": "Syncing…",
   "sync.hint": "Syncing templates from the Deck official repository…",
   "sync.done": "Templates synced.",
+"delete.title": "Delete container",
+  "delete.desc": "Choose the deletion scope. The images snapshot can be kept and used to rebuild and start the container later.",
+  "delete.containerOnly": "Container only",
+  "delete.containerOnlyDesc": "Stop and remove the container; keep the images snapshot and container image.",
+  "delete.withImage": "Container and image",
+  "delete.withImageDesc": "Remove the container and its engine image; keep the .deck/images snapshot.",
+  "delete.withSnapshot": "Container and images config",
+  "delete.withSnapshotDesc": "Remove the container and delete the .deck/images/<name> snapshot. This cannot be undone.",
+  "image.rebuildStart": "Build and start from snapshot",
 };
 
 export function translate(lang: Lang, key: string, vars?: Record<string, string>): string {

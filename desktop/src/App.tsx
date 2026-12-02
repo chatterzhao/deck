@@ -10,7 +10,7 @@ import { buildCandidates, classifyRepoError, isChinaUnfriendly, parseRepoSlug } 
 import {
   buildLifecycleArgs, buildStartArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
-  buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs,
+  buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs,
   buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs,
 } from "./commands";
 import { OFFICIAL_TEMPLATE_REPOSITORY, type Snapshot } from "./domain";
@@ -66,6 +66,7 @@ export default function App() {
   const [changeRepoInput, setChangeRepoInput] = useState("");
   const [changeRepoLog, setChangeRepoLog] = useState<string[]>([]);
   const [showAddRepo, setShowAddRepo] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ container: string; image: string } | null>(null);
   const [newRepoUrl, setNewRepoUrl] = useState("");
   const [newRepoBranch, setNewRepoBranch] = useState("main");
   const [newRepoPath, setNewRepoPath] = useState("");
@@ -260,7 +261,7 @@ export default function App() {
         exited = true;
         setLines((current) => {
           const output = current.filter((line) => line.id === message.operationId).map((line) => line.text).join(" ");
-          if (message.code !== 0 && /不可用|not available|not found|engine/i.test(output)) {
+          if (message.code !== 0 && /指定的容器引擎.*不可用|engine.*not available/i.test(output)) {
             const match = output.match(/'(podman|docker|kiri)'/i);
             const missing = match?.[1] ?? buildEngine;
             setNotice(`${t("build.engineMissing")}: ${missing}。${t("build.installEngine")}: deck install ${missing}`);
@@ -428,6 +429,19 @@ export default function App() {
   };
 
   const stop = (imageName: string) => { void run(buildLifecycleArgs("stop", imageName, engine)); };
+
+  const performDelete = (mode: "container" | "withImage" | "withSnapshot") => {
+    if (!deleteTarget) return;
+    const { container, image } = deleteTarget;
+    setDeleteTarget(null);
+    const eng = engineOf(image) ?? engine;
+    if (mode === "withSnapshot") {
+      // images clean 会按资源类型清理同名容器/镜像与 .deck/images 配置，一条命令完成。
+      void run(buildImagesCleanArgs(image, eng, false));
+      return;
+    }
+    void run(buildRmArgs(container, eng, mode === "withImage"));
+  };
   const restart = (imageName: string) => { void run(buildLifecycleArgs("restart", imageName, engine)); };
 
   /** 更换模板仓库：尝试 https → ssh → gh 候选，首个 clone 成功即写入登记。 */
@@ -525,6 +539,7 @@ export default function App() {
             onBuild={build}
             onStart={start}
             onStop={stop}
+            onDeleteContainer={(container, image) => setDeleteTarget({ container, image })}
             onInspect={(target) => { setInspect(target); setFile(null); setFileDirty(false); }}
             focusNode={focusNode}
             engines={["auto", "podman", "docker", "kiri"]}
@@ -537,6 +552,7 @@ export default function App() {
             snapshot={project} busy={busy} lang={lang}
             onStart={start} onStop={stop} onRestart={restart} onLogs={(name) => void run(buildLifecycleArgs("logs", name, engine))}
             onFocus={(imageName) => openCanvasNode(`image:${imageName}`)}
+            onDelete={(container, image) => setDeleteTarget({ container, image })}
           />
         )}
 
@@ -557,6 +573,27 @@ export default function App() {
             onDetectCli={() => void loadDeck(cliPath)}
             onAutoDownload={(value: boolean) => { setAutoDownload(value); void saveSettings({ autoDownload: value }); }}
           />
+        )}
+
+        {deleteTarget && (
+          <div className="modal-backdrop" onClick={() => setDeleteTarget(null)}>
+            <section className="modal" onClick={(event) => event.stopPropagation()}>
+              <div className="panel-heading">
+                <div><p className="eyebrow">CONTAINER</p><h2>{t("delete.title")} · {deleteTarget.container}</h2></div>
+                <button className="small" onClick={() => setDeleteTarget(null)}>{t("close")}</button>
+              </div>
+              <p className="muted">{t("delete.desc")}</p>
+              <button className="secondary" onClick={() => performDelete("container")}>
+                <strong>{t("delete.containerOnly")}</strong><br /><small>{t("delete.containerOnlyDesc")}</small>
+              </button>
+              <button className="secondary" onClick={() => performDelete("withImage")}>
+                <strong>{t("delete.withImage")}</strong><br /><small>{t("delete.withImageDesc")}</small>
+              </button>
+              <button className="danger" onClick={() => performDelete("withSnapshot")}>
+                <strong>{t("delete.withSnapshot")}</strong><br /><small>{t("delete.withSnapshotDesc")}</small>
+              </button>
+            </section>
+          </div>
         )}
 
         {changeRepoOpen && (

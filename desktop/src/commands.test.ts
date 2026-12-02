@@ -3,6 +3,7 @@ import {
   buildStartArgs, buildLifecycleArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoCommitArgs, buildRepoReadArgs,
   buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs, buildCustomLineageArgs,
+  buildRmArgs, buildImagesCleanArgs,
 } from "./commands";
 
 describe("commands", () => {
@@ -29,6 +30,17 @@ describe("commands", () => {
       "templates", "repo", "read", "id", "--template", "tpl", "--file", "Dockerfile", "--json",
     ]);
     expect(buildRepoCommitArgs("id", "tpl", "msg", true)).toContain("--push");
+  });
+
+  it("builds distinct container vs snapshot deletion commands", () => {
+    expect(buildRmArgs("deck_demo", "podman", false)).toEqual([
+      "rm", "deck_demo", "--force", "--engine", "podman",
+    ]);
+    expect(buildRmArgs("deck_demo", "docker", true)).toContain("--remove-image");
+    expect(buildImagesCleanArgs("demo-build", "podman", false)).toEqual([
+      "images", "clean", "--name", "demo-build", "--yes", "--engine", "podman",
+    ]);
+    expect(buildImagesCleanArgs("demo-build", "podman", true)).toContain("--config-only");
   });
 
   it("builds custom, drift, lineage and template-use commands", () => {

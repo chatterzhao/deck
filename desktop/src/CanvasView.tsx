@@ -26,6 +26,7 @@ type CanvasNodeData = {
   secondaryLabel?: string;
   onStart?: () => void;
   onStop?: () => void;
+  onDelete?: () => void;
   lang: Lang;
   focused?: boolean;
 };
@@ -48,6 +49,7 @@ type CanvasProps = {
   onBuild: (custom: string) => void;
   onStart: (image: string) => void;
   onStop: (image: string) => void;
+  onDeleteContainer: (container: string, image: string) => void;
   onInspect: (target: InspectTarget) => void;
   focusNode: string | null;
   engines: string[];
@@ -79,6 +81,8 @@ function KindNode({ data, selected }: NodeProps) {
             onClick={(e) => { e.stopPropagation(); node.onStart?.(); }}>▶</button>
           <button className="mini" title={t("stop")} disabled={!node.onStop}
             onClick={(e) => { e.stopPropagation(); node.onStop?.(); }}>■</button>
+          <button className="mini danger" title={t("delete")} disabled={!node.onDelete}
+            onClick={(e) => { e.stopPropagation(); node.onDelete?.(); }}>✕</button>
         </div>
       )}
 
@@ -94,6 +98,7 @@ function KindNode({ data, selected }: NodeProps) {
 function plusTitle(kind: NodeKind, t: (key: string) => string): string {
   if (kind === "repo" || kind === "template") return t("canvas.plusTemplate");
   if (kind === "custom") return t("canvas.plusCustom");
+  if (kind === "image") return t("image.rebuildStart");
   return t("canvas.plusContainer");
 }
 
@@ -104,7 +109,7 @@ export default function CanvasView(props: CanvasProps) {
   const {
     repos, activeRepo, templates, snapshot, lineage, drift, busy, lang,
     onSelectRepo, onAddRepo, onChangeRepo, onRefreshRepos, onUseTemplate, onCustomInit,
-    onBuild, onStart, onStop, onInspect, focusNode, engines, onBuildWithEngine,
+    onBuild, onStart, onStop, onDeleteContainer, onInspect, focusNode, engines, onBuildWithEngine,
   } = props;
   const t = (key: string) => translate(lang, key);
 
@@ -196,6 +201,7 @@ export default function CanvasView(props: CanvasProps) {
           badge: t("image.readonlyTitle"),
           badgeKind: "readonly", path: image.path,
           onInspect: () => onInspect({ kind: "image", image, drift: d }),
+          onPlus: busy ? undefined : () => onStart(image.name),
           lang, focused: focusNode === `image:${image.name}`,
         } as CanvasNodeData,
       });
@@ -219,6 +225,7 @@ export default function CanvasView(props: CanvasProps) {
           onInspect: () => onInspect({ kind: "container", image }),
           onStart: busy ? undefined : () => onStart(image.name),
           onStop: busy ? undefined : () => onStop(image.name),
+          onDelete: busy ? undefined : () => onDeleteContainer(image.containerName ?? `deck_${image.name}`, image.name),
           lang,
         } as CanvasNodeData,
       });
@@ -240,7 +247,7 @@ export default function CanvasView(props: CanvasProps) {
 
     return { nodes, edges };
   }, [repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onChangeRepo,
-      onUseTemplate, onBuild, onStart, onStop, onInspect, onCustomInit, focusNode, engines, onBuildWithEngine, t]);
+      onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, focusNode, engines, onBuildWithEngine, t]);
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
   useEffect(() => {
