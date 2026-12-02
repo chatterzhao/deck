@@ -213,6 +213,60 @@ struct ImageMetadata {
     engine: Option<String>,
 }
 
+/// .deck-metadata 有两个历史写入点：DirectoryManagementService 写 JSON，
+/// ThreeLayerWorkflowService 写 KEY=VALUE。读取端必须同时支持，否则后一次写入
+/// 会把血缘/引擎等信息从桌面端整片抹掉。
+fn parse_image_metadata(text: &str) -> Option<ImageMetadata> {
+    if let Ok(metadata) = serde_json::from_str::<ImageMetadata>(text) {
+        return Some(metadata);
+    }
+
+    let mut metadata = ImageMetadata {
+        container_name: None,
+        source_config: None,
+        build_status: None,
+        created_at: None,
+        last_started: None,
+        engine: None,
+    };
+    let mut found = false;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim() {
+            "CONTAINER_NAME" => metadata.container_name = Some(value.to_string()),
+            "SOURCE_CONFIG" => metadata.source_config = Some(value.to_string()),
+            "ENGINE" => metadata.engine = Some(value.to_string()),
+            "BUILD_STATUS" => metadata.build_status = parse_build_status(value),
+            "CREATED_AT" => metadata.created_at = Some(value.to_string()),
+            "LAST_STARTED" => metadata.last_started = Some(value.to_string()),
+            _ => continue,
+        }
+        found = true;
+    }
+    found.then_some(metadata)
+}
+
+fn parse_build_status(value: &str) -> Option<u8> {
+    if let Ok(number) = value.parse::<u8>() {
+        return Some(number);
+    }
+    match value.to_ascii_lowercase().as_str() {
+        "prepared" => Some(0),
+        "building" => Some(1),
+        "built" => Some(2),
+        "running" => Some(3),
+        "stopped" => Some(4),
+        "failed" => Some(5),
+        _ => None,
+    }
+}
+
 impl ImageMetadata {
     fn build_status_label(&self) -> Option<String> {
         let label = match self.build_status? {
@@ -482,7 +536,7 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
 
         let metadata: Option<ImageMetadata> = fs::read_to_string(path.join(".deck-metadata"))
             .ok()
-            .and_then(|text| serde_json::from_str::<ImageMetadata>(&text).ok());
+            .and_then(|text| parse_image_metadata(&text));
 
         resources.push(ResourceInfo {
             name: entry.file_name().to_string_lossy().to_string(),
@@ -1081,6 +1135,28 @@ mod tests {
         assert_eq!(resources[0].source_config.as_deref(), Some("demo-custom"));
         assert_eq!(resources[0].build_status.as_deref(), Some("Running"));
         assert_eq!(resources[0].files.len(), 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_resources_reads_legacy_key_value_metadata() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("demo-dev");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            "IMAGE_NAME=demo-dev\nSOURCE_CONFIG=demo-custom\nENGINE=kiri\nCONTAINER_NAME=demo-container\nBUILD_STATUS=Running\nCREATED_AT=2026-12-02T01:00:00Z\n",
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].container_name.as_deref(), Some("demo-container"));
+        assert_eq!(resources[0].source_config.as_deref(), Some("demo-custom"));
+        assert_eq!(resources[0].build_status.as_deref(), Some("Running"));
+        assert_eq!(resources[0].engine.as_deref(), Some("kiri"));
+        assert_eq!(resources[0].created_at.as_deref(), Some("2026-12-02T01:00:00Z"));
         fs::remove_dir_all(root).unwrap();
     }
 

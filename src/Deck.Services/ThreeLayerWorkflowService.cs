@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Core.Serialization;
 using Microsoft.Extensions.Logging;
 
 namespace Deck.Services;
@@ -322,8 +324,23 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
 
             var content = await _fileSystemService.ReadTextFileAsync(metadataFile);
             if (content == null) return null;
-            
-            var lines = content.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
+            // 两个写入点共存：DirectoryManagementService 写 JSON，本服务历史上写 KEY=VALUE。
+            // 读取端必须兼容两种格式，否则谁后写谁就会让另一条链路读不到元数据。
+            if (content.TrimStart().StartsWith('{'))
+            {
+                try
+                {
+                    var jsonMetadata = JsonSerializer.Deserialize(content, DeckJsonSerializerContext.Default.ImageMetadata);
+                    if (jsonMetadata != null) return jsonMetadata;
+                }
+                catch (JsonException ex)
+                {
+                    _logger.LogDebug(ex, "镜像元数据不是有效 JSON，回退 KEY=VALUE 解析: {ImageDir}", imageDir);
+                }
+            }
+
+            var lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             
             var metadata = new ImageMetadata { ImageName = "" };
             
@@ -352,6 +369,12 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
                         break;
                     case "PROJECT_ROOT":
                         metadata.ProjectRoot = value;
+                        break;
+                    case "ENGINE":
+                        metadata.Engine = value;
+                        break;
+                    case "CONTAINER_NAME":
+                        metadata.ContainerName = value;
                         break;
                     case "BUILD_STATUS":
                         if (Enum.TryParse<BuildStatus>(value, out var buildStatus))
