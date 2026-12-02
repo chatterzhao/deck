@@ -106,3 +106,8 @@ export function buildImagesCleanArgs(imageName: string, engine: string, configOn
     "--engine", engine,
   ];
 }
+
+/** 只从 Custom 生成 images 快照，不构建镜像、不启动容器（分步流程第一步）。 */
+export function buildImagesCreateArgs(customName: string, engine: string): string[] {
+  return ["images", "create", customName, "--engine", engine];
+}

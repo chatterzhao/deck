@@ -3,7 +3,7 @@ import {
   buildStartArgs, buildLifecycleArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoCommitArgs, buildRepoReadArgs,
   buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs, buildCustomLineageArgs,
-  buildRmArgs, buildImagesCleanArgs,
+  buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs,
 } from "./commands";
 
 describe("commands", () => {
@@ -41,6 +41,12 @@ describe("commands", () => {
       "images", "clean", "--name", "demo-build", "--yes", "--engine", "podman",
     ]);
     expect(buildImagesCleanArgs("demo-build", "podman", true)).toContain("--config-only");
+  });
+
+  it("builds snapshot-only command for the split flow", () => {
+    expect(buildImagesCreateArgs("demo", "podman")).toEqual([
+      "images", "create", "demo", "--engine", "podman",
+    ]);
   });
 
   it("builds custom, drift, lineage and template-use commands", () => {

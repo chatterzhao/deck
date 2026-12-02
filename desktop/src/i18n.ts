@@ -175,6 +175,9 @@ const zh: Dict = {
   "delete.withSnapshot": "删除容器并清理 images 配置",
   "delete.withSnapshotDesc": "删除容器，同时删除 .deck/images/<名> 配置快照。此操作不可撤销。",
   "image.rebuildStart": "从快照构建启动",
+
+  "build.snapshotOnly": "仅生成快照",
+  "build.snapshotHint": "生成锁定配置，稍后可从快照构建启动",
   // 输出与终端
   "output.title": "命令输出",
   "output.empty": "命令输出与退出码显示在这里。",
@@ -337,6 +340,9 @@ const en: Dict = {
   "settings.syncing": "Syncing…",
   "sync.hint": "Syncing templates from the Deck official repository…",
   "sync.done": "Templates synced.",
+
+  "build.snapshotOnly": "Snapshot only",
+  "build.snapshotHint": "Create locked config; build and start later from the snapshot",
 "delete.title": "Delete container",
   "delete.desc": "Choose the deletion scope. The images snapshot can be kept and used to rebuild and start the container later.",
   "delete.containerOnly": "Container only",

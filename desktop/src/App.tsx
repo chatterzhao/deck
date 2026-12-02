@@ -10,7 +10,7 @@ import { buildCandidates, classifyRepoError, isChinaUnfriendly, parseRepoSlug } 
 import {
   buildLifecycleArgs, buildStartArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
-  buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs,
+  buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs,
   buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs,
 } from "./commands";
 import { OFFICIAL_TEMPLATE_REPOSITORY, type Snapshot } from "./domain";
@@ -338,6 +338,11 @@ export default function App() {
     void run(buildTemplateUseArgs(customName, inspect.template.name));
   };
 
+  const snapshotOnly = (customName: string) => {
+    const eng = buildEngine === "auto" ? "auto" : buildEngine;
+    void run(buildImagesCreateArgs(customName, eng));
+  };
+
   const build = (customName: string, chosenEngine?: string) => {
     const selected = chosenEngine ?? buildEngine;
     setBuildEngine(selected);
@@ -655,6 +660,7 @@ export default function App() {
             onGitCommit={(name, message) => void gitCommit(name, message)}
             onGitPush={() => void gitPush()}
             onCommitMessage={setCommitMessage}
+            onSnapshot={snapshotOnly}
             onRebuild={build}
             onDeleteCustom={(name) => void deleteCustom(name)}
           />
