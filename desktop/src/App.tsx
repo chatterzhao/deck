@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import TerminalPanel from "./TerminalPanel";
+import ContainerListView from "./ContainerListView";
+import SettingsView from "./SettingsView";
+import { translate, type Lang } from "./i18n";
+import { buildCandidates, classifyRepoError, isChinaUnfriendly, parseRepoSlug } from "./repoUrl";
+import type { UpdateChannel } from "./updater";
 import {
   buildLifecycleArgs, buildStartArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
@@ -15,7 +20,10 @@ import { parseLineage, type LineageReport } from "./lineage";
 import { parseDrift, parseRepoList, parseRepoTemplates, type Repo, type RepoTemplate, type ProjectDrift } from "./repository";
 
 type DeckInfo = { path: string; version: string };
-type Settings = { cliPath?: string | null; engine?: string | null; projects?: string[]; activeProject?: string | null };
+type Settings = {
+  cliPath?: string | null; engine?: string | null; projects?: string[]; activeProject?: string | null;
+  lang?: Lang; theme?: "dark" | "light"; autoDownload?: boolean; updateChannel?: UpdateChannel; marketingSource?: string;
+};
 type OutputLine = { id: string; stream: "stdout" | "stderr" | "system"; text: string };
 type OperationMessage =
   | { kind: "stdout"; operationId: string; line: string }
@@ -48,7 +56,15 @@ export default function App() {
   const [fileDirty, setFileDirty] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
   const [changes, setChanges] = useState<string[]>([]);
-  const [showSettings, setShowSettings] = useState(false);
+  const [view, setView] = useState<"canvas" | "containers" | "settings">("canvas");
+  const [lang, setLang] = useState<Lang>("zh-CN");
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [autoDownload, setAutoDownload] = useState(false);
+  const [updateChannel, setUpdateChannel] = useState<UpdateChannel>("gitee");
+  const [marketingSource] = useState<string | undefined>(undefined);
+  const [changeRepoOpen, setChangeRepoOpen] = useState(false);
+  const [changeRepoInput, setChangeRepoInput] = useState("");
+  const [changeRepoLog, setChangeRepoLog] = useState<string[]>([]);
   const [showAddRepo, setShowAddRepo] = useState(false);
   const [newRepoUrl, setNewRepoUrl] = useState("");
   const [newRepoBranch, setNewRepoBranch] = useState("main");
@@ -79,6 +95,10 @@ export default function App() {
       if (s.engine) setEngine(s.engine);
       if (s.cliPath) setCliPath(s.cliPath);
       if (s.projects) setProjectPaths(s.projects);
+      if (s.lang) setLang(s.lang);
+      if (s.theme) setTheme(s.theme);
+      if (typeof s.autoDownload === "boolean") setAutoDownload(s.autoDownload);
+      if (s.updateChannel) setUpdateChannel(s.updateChannel);
       const ok = await loadDeck(s.cliPath ?? undefined);
       if (ok && s.activeProject) await loadProject(s.activeProject);
     });
@@ -86,6 +106,9 @@ export default function App() {
   }, [loadDeck]);
 
   useEffect(() => { outputRef.current?.scrollTo({ top: outputRef.current.scrollHeight }); }, [lines]);
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
 
   const saveSettings = async (patch: Partial<Settings> = {}) => {
     const settings: Settings = {
@@ -93,6 +116,10 @@ export default function App() {
       cliPath: patch.cliPath ?? cliPath,
       projects: patch.projects ?? projectPaths,
       activeProject: patch.activeProject ?? project?.root ?? null,
+      lang: patch.lang ?? lang,
+      theme: patch.theme ?? theme,
+      autoDownload: patch.autoDownload ?? autoDownload,
+      updateChannel: patch.updateChannel ?? updateChannel,
     };
     await invoke("save_settings", { settings });
   };
@@ -339,110 +366,188 @@ export default function App() {
   const shell = (name: string) => addTerminal(name, `deck shell ${name} --engine ${engine}\r`);
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs.at(-1);
+  const t = (key: string) => translate(lang, key);
+
+  const stop = (imageName: string) => { void run(buildLifecycleArgs("stop", imageName, engine)); };
+  const restart = (imageName: string) => { void run(buildLifecycleArgs("restart", imageName, engine)); };
+
+  /** 更换模板仓库：尝试 https → ssh → gh 候选，首个 clone 成功即写入登记。 */
+  const tryChangeRepo = async () => {
+    const candidates = buildCandidates(changeRepoInput);
+    if (!candidates.length) {
+      setChangeRepoLog([t("repo.failAll")]);
+      return;
+    }
+    const slug = parseRepoSlug(changeRepoInput);
+    const host = slug?.host ?? "unknown";
+    setChangeRepoLog([t("repo.trying").replace("{host}", host).replace("{format}", candidates[0].format)]);
+    let lastError = "";
+    for (const candidate of candidates) {
+      try {
+        const result = JSON.parse(await callJson(buildRepoAddArgs(candidate.url, "main", "")));
+        if (result.success) {
+          setChangeRepoLog([t("repo.success").replace("{url}", candidate.url)]);
+          await loadRepos();
+          if (result.repository?.id) setActiveRepoId(result.repository.id);
+          return;
+        }
+        lastError = (result.logs ?? []).join(" ");
+      } catch (e) { lastError = String(e); }
+      setChangeRepoLog((current) => [...current,
+        t("repo.trying").replace("{host}", host).replace("{format}", candidate.format)]);
+    }
+    const kind = classifyRepoError(lastError, host);
+    if (kind === "network") {
+      setChangeRepoLog((current) => [...current,
+        t("repo.failNetwork").replace("{host}", host) + (isChinaUnfriendly(host) ? "" : "")]);
+    } else if (kind === "auth") {
+      setChangeRepoLog((current) => [...current, t("repo.failAuth").replace("{host}", host)]);
+    } else {
+      setChangeRepoLog((current) => [...current, t("repo.failAll"), lastError]);
+    }
+  };
 
   return (
     <main className="app-shell">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">D</span><div><strong>Deck</strong><small>Desktop</small></div></div>
         <nav>
-          <button className="nav-item active" onClick={() => { setInspect(null); setFile(null); }}>血缘画布</button>
-          <button className="nav-item" onClick={() => setTerminalOpen(true)}>终端</button>
-          <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>诊断</button>
-          <button className="nav-item" onClick={() => setShowSettings((v) => !v)}>设置</button>
+          <button className={`nav-item ${view === "canvas" ? "active" : ""}`}
+            onClick={() => { setView("canvas"); setInspect(null); setFile(null); }}>{t("nav.canvas")}</button>
+          <button className={`nav-item ${view === "containers" ? "active" : ""}`}
+            onClick={() => setView("containers")}>{t("nav.containers")}</button>
+          <button className="nav-item" onClick={() => setTerminalOpen(true)}>{t("nav.terminal")}</button>
+          <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>{t("nav.diagnose")}</button>
         </nav>
         <div className="project-list">
-          <p className="eyebrow">项目</p>
+          <p className="eyebrow">{t("projects")}</p>
           {projectPaths.map((path) => (
             <button key={path} className={project?.root === path ? "project-item active" : "project-item"}
               title={path} onClick={() => void loadProject(path)}>
               {path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}
             </button>
           ))}
-          <button className="project-add" onClick={() => void chooseProject()}>+ 打开项目</button>
         </div>
-        {showSettings && (
-          <div className="sidebar-settings">
-            <label>引擎
-              <select value={engine} onChange={(e) => { const next = e.target.value; setEngine(next); void saveSettings({ engine: next }); }}>
-                <option value="podman">Podman</option><option value="docker">Docker</option><option value="kiri">Kiri</option>
-              </select>
-            </label>
-            <label>Deck CLI
-              <input value={cliPath} onChange={(e) => setCliPath(e.target.value)} placeholder="自动检测" />
-            </label>
-            <button className="small" onClick={() => void loadDeck(cliPath)}>检测</button>
-            <button className="small" onClick={() => void saveSettings({ cliPath })}>保存</button>
-          </div>
-        )}
-        <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "未找到 Deck CLI"}</div>
+        <div className="sidebar-bottom">
+          <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "Deck CLI"}</div>
+          <button className={`nav-item ${view === "settings" ? "active" : ""}`}
+            onClick={() => setView("settings")}>⚙ {t("nav.settings")}</button>
+        </div>
       </aside>
 
       <section className="workspace">
         <header className="topbar">
-          <div><p className="eyebrow">PROJECT</p><h1>{project ? project.root.split(/[\\/]/).pop() : "选择项目"}</h1></div>
+          <div><p className="eyebrow">PROJECT</p><h1>{project ? project.root.split(/[\\/]/).pop() : "—"}</h1></div>
           <div className="topbar-actions">
-            <button className="secondary" onClick={() => void refresh()} disabled={!project}>刷新</button>
-            <button className="primary" onClick={() => void chooseProject()}>打开项目</button>
+            <button className="secondary" onClick={() => void refresh()} disabled={!project}>{t("refresh")}</button>
           </div>
         </header>
 
-        {deckError && <div className="error-banner">{deckError}<button onClick={() => void loadDeck(cliPath)}>重试</button></div>}
-        {error && <div className="error-banner">{error}<button onClick={() => setError(null)}>关闭</button></div>}
-        {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice(null)}>关闭</button></div>}
+        {deckError && <div className="error-banner">{deckError}<button onClick={() => void loadDeck(cliPath)}>{t("refresh")}</button></div>}
+        {error && <div className="error-banner">{error}<button onClick={() => setError(null)}>{t("close")}</button></div>}
+        {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice(null)}>{t("close")}</button></div>}
 
-        <CanvasView
-          repos={repos}
-          activeRepo={repos.find((item) => item.id === activeRepoId) ?? null}
-          templates={repoTemplates}
-          snapshot={project}
-          lineage={lineage}
-          drift={drift}
-          busy={busy}
-          onSelectRepo={setActiveRepoId}
-          onAddRepo={() => setShowAddRepo(true)}
-          onRefreshRepos={() => void loadRepos()}
-          onUseTemplate={(template) => {
-            if (!project) { setNotice("请先打开一个项目。"); return; }
-            const name = window.prompt("自定义名称（默认沿用模板名）", template);
-            if (name?.trim()) void run(buildTemplateUseArgs(name.trim(), template));
-          }}
-          onCustomInit={() => {
-            const name = window.prompt("新配置名称（不依赖模板）", "my-service");
-            if (name?.trim()) void run(buildCustomInitArgs(name.trim()));
-          }}
-          onBuild={build}
-          onStart={start}
-          onInspect={(target) => { setInspect(target); setFile(null); setFileDirty(false); }}
-        />
+        {view === "canvas" && (
+          <CanvasView
+            repos={repos}
+            activeRepo={repos.find((item) => item.id === activeRepoId) ?? null}
+            templates={repoTemplates}
+            snapshot={project}
+            lineage={lineage}
+            drift={drift}
+            busy={busy}
+            lang={lang}
+            onSelectRepo={setActiveRepoId}
+            onAddRepo={() => setShowAddRepo(true)}
+            onChangeRepo={() => { setChangeRepoInput(""); setChangeRepoLog([]); setChangeRepoOpen(true); }}
+            onRefreshRepos={() => void loadRepos()}
+            onUseTemplate={(template) => {
+              if (!project) { setNotice(t("containers.noContext")); return; }
+              const name = window.prompt(t("canvas.derivePrompt"), template);
+              if (name?.trim()) void run(buildTemplateUseArgs(name.trim(), template));
+            }}
+            onCustomInit={() => {
+              const name = window.prompt(t("canvas.initPrompt"), "my-service");
+              if (name?.trim()) void run(buildCustomInitArgs(name.trim()));
+            }}
+            onBuild={build}
+            onStart={start}
+            onStop={stop}
+            onInspect={(target) => { setInspect(target); setFile(null); setFileDirty(false); }}
+          />
+        )}
+
+        {view === "containers" && (
+          <ContainerListView
+            snapshot={project} busy={busy} lang={lang}
+            onStart={start} onStop={stop} onRestart={restart} onLogs={(name) => void run(buildLifecycleArgs("logs", name, engine))}
+            onFocus={(imageName) => { setView("canvas"); setInspect(null); setNotice(`${t("containers.image")}: ${imageName}`); }}
+          />
+        )}
+
+        {view === "settings" && (
+          <SettingsView
+            lang={lang} theme={theme} version={deck?.version ?? "1.0.0"}
+            engine={engine} cliPath={cliPath} autoDownload={autoDownload}
+            updateChannel={updateChannel} marketingSource={marketingSource}
+            onLang={(value) => { setLang(value); void saveSettings({ lang: value }); }}
+            onTheme={(value) => { setTheme(value); void saveSettings({ theme: value }); }}
+            onEngine={(value) => { setEngine(value); void saveSettings({ engine: value }); }}
+            onCliPath={setCliPath}
+            onDetectCli={() => void loadDeck(cliPath)}
+            onAutoDownload={(value) => { setAutoDownload(value); void saveSettings({ autoDownload: value }); }}
+            onChannel={(value) => { setUpdateChannel(value); void saveSettings({ updateChannel: value }); }}
+          />
+        )}
+
+        {changeRepoOpen && (
+          <div className="modal-backdrop" onClick={() => setChangeRepoOpen(false)}>
+            <section className="modal" onClick={(event) => event.stopPropagation()}>
+              <div className="panel-heading">
+                <div><p className="eyebrow">REPOSITORY</p><h2>{t("repo.changeTitle")}</h2></div>
+                <button className="small" onClick={() => setChangeRepoOpen(false)}>{t("close")}</button>
+              </div>
+              <p className="muted">{t("repo.changeHint")}</p>
+              <label>{t("repo.url")}
+                <input value={changeRepoInput} onChange={(e) => setChangeRepoInput(e.target.value)}
+                  placeholder="github.com/owner/repo 或 git@gitee.com:owner/repo.git" />
+              </label>
+              <button className="primary" disabled={busy || !changeRepoInput.trim()} onClick={() => void tryChangeRepo()}>
+                {t("confirm")}
+              </button>
+              {changeRepoLog.map((line, i) => <p key={i} className="muted">{line}</p>)}
+            </section>
+          </div>
+        )}
 
         {showAddRepo && (
           <div className="modal-backdrop" onClick={() => setShowAddRepo(false)}>
             <section className="modal" onClick={(event) => event.stopPropagation()}>
               <div className="panel-heading">
-                <div><p className="eyebrow">TEMPLATE REPOSITORY</p><h2>添加模板仓库</h2></div>
-                <button className="small" onClick={() => setShowAddRepo(false)}>关闭</button>
+                <div><p className="eyebrow">TEMPLATE REPOSITORY</p><h2>{t("repo.addTitle")}</h2></div>
+                <button className="small" onClick={() => setShowAddRepo(false)}>{t("close")}</button>
               </div>
-              <p className="muted">官方仓库只读可浏览；填入自有仓库即可编辑模板并 git 提交。模板目录结构：templates/&lt;名称&gt;/&#123;Dockerfile, compose.yaml, .env&#125;</p>
-              <label>仓库地址
-                <input value={newRepoUrl} onChange={(e) => setNewRepoUrl(e.target.value)} placeholder="https://gitee.com/your-team/env.git" />
+              <p className="muted">{t("repo.addHint")}</p>
+              <label>{t("repo.url")}
+                <input value={newRepoUrl} onChange={(e) => setNewRepoUrl(e.target.value)} placeholder={t("repo.urlPlaceholder")} />
               </label>
-              <label>分支
+              <label>{t("repo.branch")}
                 <input value={newRepoBranch} onChange={(e) => setNewRepoBranch(e.target.value)} />
               </label>
-              <label>本地目录（可选，留空用 ~/.deck/repos）
+              <label>{t("repo.localPath")}
                 <input value={newRepoPath} onChange={(e) => setNewRepoPath(e.target.value)} />
               </label>
               <button className="primary" disabled={busy || !newRepoUrl.trim()}
                 onClick={() => { void addRepo(newRepoUrl.trim(), newRepoBranch.trim() || "main", newRepoPath.trim()); setShowAddRepo(false); }}>
-                添加并克隆
+                {t("repo.clone")}
               </button>
             </section>
           </div>
         )}
 
-        {inspect && (
+        {inspect && view === "canvas" && (
           <NodeInspector
-            target={inspect} drift={drift} file={file} fileDirty={fileDirty} busy={busy}
+            target={inspect} drift={drift} file={file} fileDirty={fileDirty} busy={busy} lang={lang}
             commitMessage={commitMessage} changes={changes}
             onClose={() => { setInspect(null); setFile(null); }}
             onSelectFile={(name) => void openFile(name, inspect.kind === "custom")}
@@ -467,9 +572,9 @@ export default function App() {
         {lines.length > 0 && (
           <section className="panel output-panel">
             <div className="panel-heading">
-              <div><p className="eyebrow">OPERATIONS</p><h2>命令输出</h2></div>
+              <div><p className="eyebrow">OPERATIONS</p><h2>{t("output.title")}</h2></div>
               {busy && operationRef.current && (
-                <button className="secondary" onClick={() => void invoke("cancel_operation", { operationId: operationRef.current })}>取消</button>
+                <button className="secondary" onClick={() => void invoke("cancel_operation", { operationId: operationRef.current })}>{t("output.cancel")}</button>
               )}
             </div>
             <pre className="output" ref={outputRef}>{lines.map((line, i) => <span key={i} className={line.stream}>{line.text}{"\n"}</span>)}</pre>
@@ -480,7 +585,7 @@ export default function App() {
       {terminalOpen && project && (
         <section className="terminal-drawer">
           <div className="terminal-toolbar">
-            <strong>终端</strong>
+            <strong>{t("nav.terminal")}</strong>
             <div className="terminal-tabs">
               {tabs.map((tab) => (
                 <button key={tab.id} className={tab.id === activeTab?.id ? "active" : ""} onClick={() => setActiveTabId(tab.id)}>{tab.label}</button>
@@ -490,8 +595,8 @@ export default function App() {
             {activeTab && <button onClick={() => {
               setTabs((current) => current.filter((tab) => tab.id !== activeTab.id));
               terminalWriters.current.delete(activeTab.id);
-            }}>关闭标签</button>}
-            <button onClick={() => setTerminalOpen(false)}>隐藏</button>
+            }}>{t("terminal.closeTab")}</button>}
+            <button onClick={() => setTerminalOpen(false)}>{t("terminal.hide")}</button>
           </div>
           {activeTab && <TerminalPanel key={activeTab.id} cwd={activeTab.cwd} command={activeTab.command}
             onReady={(writer) => terminalWriters.current.set(activeTab.id, writer)} />}

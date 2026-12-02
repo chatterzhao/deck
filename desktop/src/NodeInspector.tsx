@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { translate, type Lang } from "./i18n";
 import type { Resource } from "./domain";
 import type { Repo, RepoTemplate } from "./repository";
 import { canEditRepo } from "./repository";
@@ -18,6 +19,7 @@ export type FileView = { name: string; content: string; editable: boolean };
 
 type Props = {
   target: InspectTarget;
+  lang: Lang;
   drift: ProjectDrift | null;
   file: FileView | null;
   fileDirty: boolean;
@@ -45,7 +47,8 @@ type Props = {
 
 /** 画布节点的统一详情面板：一个节点 = 一个聚焦的工作区，不再有多个视图来回切换。 */
 export default function NodeInspector(props: Props) {
-  const { target, file, fileDirty, busy } = props;
+  const { target, file, fileDirty, busy, lang } = props;
+  const t = (key: string) => translate(lang, key);
   const [deriveName, setDeriveName] = useState(target.kind === "template" ? target.template.name : "");
   const [templateMessage, setTemplateMessage] = useState("");
 
@@ -53,17 +56,17 @@ export default function NodeInspector(props: Props) {
     <aside className="inspector">
       <div className="inspector-head">
         <div>
-          <p className="eyebrow">{kindLabel(target)}</p>
+          <p className="eyebrow">{t(`node.${target.kind}`)}</p>
           <h2>{titleOf(target)}</h2>
         </div>
-        <button className="small" onClick={props.onClose}>关闭</button>
+        <button className="small" onClick={props.onClose}>{t("close")}</button>
       </div>
 
       <div className="inspector-body">
-        {target.kind === "repo" && <RepoDetail repo={target.repo} busy={busy} onPull={props.onPull} />}
+        {target.kind === "repo" && <RepoDetail repo={target.repo} busy={busy} lang={lang} onPull={props.onPull} />}
         {target.kind === "template" && (
           <TemplateDetail
-            template={target.template} repoEditable={false} busy={busy}
+            template={target.template} busy={busy} lang={lang}
             deriveName={deriveName} onDeriveName={setDeriveName}
             onDerive={props.onDerive} file={file}
             onSelectFile={props.onSelectFile}
@@ -73,7 +76,7 @@ export default function NodeInspector(props: Props) {
         )}
         {target.kind === "custom" && (
           <CustomDetail
-            custom={target.custom} lineage={target.lineage} busy={busy}
+            custom={target.custom} lineage={target.lineage} busy={busy} lang={lang}
             file={file} fileDirty={fileDirty}
             onSelectFile={props.onSelectFile} onFileChange={props.onFileChange}
             onSaveFile={props.onSaveFile} onBuild={props.onBuild}
@@ -85,23 +88,16 @@ export default function NodeInspector(props: Props) {
           />
         )}
         {target.kind === "image" && (
-          <ImageDetail image={target.image} drift={target.drift} busy={busy}
+          <ImageDetail image={target.image} drift={target.drift} busy={busy} lang={lang}
             file={file} onSelectFile={props.onSelectFile} onRebuild={props.onRebuild} />
         )}
         {target.kind === "container" && (
-          <ContainerDetail image={target.image} busy={busy}
+          <ContainerDetail image={target.image} busy={busy} lang={lang}
             onLifecycle={props.onLifecycle} onShell={props.onShell} />
         )}
       </div>
     </aside>
   );
-}
-
-function kindLabel(target: InspectTarget): string {
-  return {
-    repo: "模板仓库", template: "上游模板 · 只读", custom: "Custom · 可编辑",
-    image: "Images 快照 · 只读", container: "运行容器",
-  }[target.kind];
 }
 
 function titleOf(target: InspectTarget): string {
@@ -114,7 +110,8 @@ function titleOf(target: InspectTarget): string {
   }
 }
 
-function RepoDetail({ repo, busy, onPull }: { repo: Repo; busy: boolean; onPull: (id: string) => void }) {
+function RepoDetail({ repo, busy, lang, onPull }: { repo: Repo; busy: boolean; lang: Lang; onPull: (id: string) => void }) {
+  const t = (key: string) => translate(lang, key);
   return (
     <>
       <dl className="inspect-facts">
@@ -131,13 +128,14 @@ function RepoDetail({ repo, busy, onPull }: { repo: Repo; busy: boolean; onPull:
   );
 }
 
-function TemplateDetail({ template, busy, deriveName, onDeriveName, onDerive, file, onSelectFile, message, onMessage, onCommit }: {
-  template: RepoTemplate; repoEditable: boolean; busy: boolean;
+function TemplateDetail({ template, busy, lang, deriveName, onDeriveName, onDerive, file, onSelectFile, message, onMessage, onCommit }: {
+  template: RepoTemplate; busy: boolean; lang: Lang;
   deriveName: string; onDeriveName: (v: string) => void; onDerive: (name: string) => void;
   file: FileView | null; onSelectFile: (name: string) => void;
   message: string; onMessage: (v: string) => void;
   onCommit: (id: string, template: string, message: string, push: boolean) => void;
 }) {
+  const t = (key: string) => translate(lang, key);
   return (
     <>
       <p className="muted">模板每次从仓库同步，不能直接编辑。派生到项目的 Custom 后即可修改。</p>
@@ -154,8 +152,8 @@ function TemplateDetail({ template, busy, deriveName, onDeriveName, onDerive, fi
   );
 }
 
-function CustomDetail({ custom, lineage, busy, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush }: {
-  custom: Resource; lineage: CustomLineage | null; busy: boolean;
+function CustomDetail({ custom, lineage, busy, lang, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush }: {
+  custom: Resource; lineage: CustomLineage | null; busy: boolean; lang: Lang;
   file: FileView | null; fileDirty: boolean;
   onSelectFile: (name: string) => void; onFileChange: (v: string) => void; onSaveFile: () => void;
   onBuild: (name: string) => void; onDelete: (name: string) => void;
@@ -163,6 +161,7 @@ function CustomDetail({ custom, lineage, busy, file, fileDirty, onSelectFile, on
   onGitRefresh: (name: string) => void; onGitCommit: (name: string, message: string) => void;
   onGitPush: () => void;
 }) {
+  const t = (key: string) => translate(lang, key);
   const badge = lineageBadge(lineage);
   return (
     <>
@@ -193,10 +192,11 @@ function CustomDetail({ custom, lineage, busy, file, fileDirty, onSelectFile, on
   );
 }
 
-function ImageDetail({ image, drift, busy, file, onSelectFile, onRebuild }: {
-  image: Resource; drift: DriftReport | null; busy: boolean;
+function ImageDetail({ image, drift, busy, lang, file, onSelectFile, onRebuild }: {
+  image: Resource; drift: DriftReport | null; busy: boolean; lang: Lang;
   file: FileView | null; onSelectFile: (name: string) => void; onRebuild: (name: string) => void;
 }) {
+  const t = (key: string) => translate(lang, key);
   const drifted = drift?.hasDrift || Boolean(drift?.error);
   return (
     <>
@@ -220,11 +220,12 @@ function ImageDetail({ image, drift, busy, file, onSelectFile, onRebuild }: {
   );
 }
 
-function ContainerDetail({ image, busy, onLifecycle, onShell }: {
-  image: Resource; busy: boolean;
+function ContainerDetail({ image, busy, lang, onLifecycle, onShell }: {
+  image: Resource; busy: boolean; lang: Lang;
   onLifecycle: (action: "stop" | "restart" | "logs", name: string) => void;
   onShell: (name: string) => void;
 }) {
+  const t = (key: string) => translate(lang, key);
   return (
     <>
       <div className={`inspect-badge ${image.buildStatus === "Running" ? "badge-same" : "badge-independent"}`}>
