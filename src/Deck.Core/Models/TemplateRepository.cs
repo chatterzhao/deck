@@ -69,6 +69,12 @@ public class TemplateRepositoryCommitResult
     public List<string> Logs { get; set; } = new();
 }
 
+/// <summary>模板文件读取结果（JSON 包装，避免裸文本混入 CLI 日志）。</summary>
+public class TemplateFileContent
+{
+    public string Content { get; set; } = string.Empty;
+}
+
 public class TemplateRepositoryPullResult
 {
     public bool Success { get; set; }

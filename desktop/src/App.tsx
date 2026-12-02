@@ -29,7 +29,16 @@ import {
   type Snapshot,
   type TemplateSource,
 } from "./domain";
-import { buildTemplatesConfigArgs, buildTemplatesUpdateArgs } from "./commands";
+import {
+  buildTemplatesConfigArgs, buildTemplatesUpdateArgs, buildRepoListArgs, buildRepoAddArgs,
+  buildRepoTemplatesArgs, buildRepoReadArgs, buildRepoCommitArgs, buildRepoPullArgs,
+  buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs,
+} from "./commands";
+import PipelineView from "./PipelineView";
+import {
+  canEditRepo, parseDrift, parseRepoList, parseRepoTemplates,
+  type Repo, type RepoTemplate, type ProjectDrift,
+} from "./repository";
 
 type DeckInfo = { path: string; version: string };
 type DesktopSettings = {
@@ -73,6 +82,12 @@ export default function App() {
   const [repoInput, setRepoInput] = useState("");
   const [branchInput, setBranchInput] = useState("main");
   const [sourceBusy, setSourceBusy] = useState(false);
+  const [view, setView] = useState<"pipeline" | "workbench">("pipeline");
+  const [repos, setRepos] = useState<Repo[]>([]);
+  const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
+  const [repoTemplates, setRepoTemplates] = useState<RepoTemplate[]>([]);
+  const [drift, setDrift] = useState<ProjectDrift | null>(null);
+  const [repoEditor, setRepoEditor] = useState<{ id: string; template: string; file: string; content: string } | null>(null);
   const operationRef = useRef<string | null>(null);
   const operationChannels = useRef(new Set<Channel<OperationMessage>>());
   const terminalWriters = useRef(new Map<string, (command: string) => void>());
@@ -119,6 +134,121 @@ export default function App() {
     const next = Array.from(new Set([...projectPaths, path]));
     setProjectPaths(next);
     await saveSettings({ projects: next, activeProject: path });
+  };
+
+  /** 调用 CLI 的 --json 命令并拿到结构化输出；cwd 缺省用当前项目根。 */
+  const callJson = async (args: string[], cwd?: string): Promise<string> => {
+    if (!deck) throw new Error("未找到 Deck CLI");
+    return invoke<string>("run_deck_json", {
+      cliPath: deck.path,
+      args,
+      cwd: cwd ?? project?.root ?? deck.path.replace(/[^\\/]+$/, ""),
+    });
+  };
+
+  const loadRepos = async () => {
+    try {
+      const items = parseRepoList(await callJson(buildRepoListArgs()));
+      setRepos(items);
+      if (items.length > 0 && !items.some((item) => item.id === activeRepoId)) {
+        setActiveRepoId(items[0].id);
+      }
+      setProjectError(null);
+    } catch (error) {
+      setProjectError(`读取仓库列表失败: ${String(error)}`);
+    }
+  };
+
+  const loadRepoTemplates = async (id: string) => {
+    try {
+      setRepoTemplates(parseRepoTemplates(await callJson(buildRepoTemplatesArgs(id))));
+      setProjectError(null);
+    } catch (error) {
+      setProjectError(`读取模板失败: ${String(error)}`);
+    }
+  };
+
+  const loadDrift = async () => {
+    if (!project) return;
+    try {
+      setDrift(parseDrift(await callJson(buildDriftArgs(project.root))));
+    } catch (error) {
+      setProjectError(`检测漂移失败: ${String(error)}`);
+    }
+  };
+
+  useEffect(() => {
+    if (deck) void loadRepos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deck]);
+
+  useEffect(() => {
+    if (activeRepoId) void loadRepoTemplates(activeRepoId);
+    else setRepoTemplates([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRepoId]);
+
+  useEffect(() => {
+    if (project) void loadDrift();
+    else setDrift(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project]);
+
+  const addRepo = async (repository: string, branch: string, path: string) => {
+    setBusy(true);
+    try {
+      const text = await callJson(buildRepoAddArgs(repository, branch, path));
+      const result = JSON.parse(text);
+      if (!result.success) {
+        setProjectError(`添加仓库失败: ${(result.logs ?? []).join(" ")}`);
+        return;
+      }
+      setNotice("仓库已添加并克隆到本地工作副本。");
+      await loadRepos();
+      if (result.repository?.id) setActiveRepoId(result.repository.id);
+    } catch (error) {
+      setProjectError(`添加仓库失败: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const readTemplateFile = async (id: string, template: string, file: string) => {
+    try {
+      const result = JSON.parse(await callJson(buildRepoReadArgs(id, template, file)));
+      setRepoEditor({ id, template, file, content: result.content ?? "" });
+    } catch (error) {
+      setProjectError(`读取文件失败: ${String(error)}`);
+    }
+  };
+
+  const saveRepoFile = async () => {
+    if (!repoEditor) return;
+    // 模板仓库工作副本的写入通过 commit 命令完成；这里展示编辑后让用户填提交信息。
+    setNotice(`已读取 ${repoEditor.file}，编辑后请用提交信息框执行 git commit。模板工作副本不提供单独保存。`);
+  };
+
+  const commitTemplate = async (id: string, template: string, message: string, push: boolean) => {
+    setBusy(true);
+    try {
+      const text = await callJson(buildRepoCommitArgs(id, template, message, push));
+      const result = JSON.parse(text);
+      setNotice((result.logs ?? []).join(" ") || (result.success ? "提交完成。" : "提交失败。"));
+    } catch (error) {
+      setProjectError(`提交失败: ${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const useTemplate = async (template: string) => {
+    if (!project) {
+      setNotice("请先打开一个项目，模板会复制到该项目的 .deck/custom。");
+      return;
+    }
+    const name = window.prompt("复制到 Custom 的名称", template);
+    if (!name || !name.trim()) return;
+    void run(buildTemplateUseArgs(name.trim(), template));
   };
 
   const addTerminal = (label = "Shell", command: string | null = null) => {
@@ -405,7 +535,8 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">D</span><div><strong>Deck</strong><small>Desktop</small></div></div>
         <nav>
-          <button className="nav-item active">工作台</button>
+          <button className={`nav-item ${view === "pipeline" ? "active" : ""}`} onClick={() => setView("pipeline")}>配置管道</button>
+          <button className={`nav-item ${view === "workbench" ? "active" : ""}`} onClick={() => setView("workbench")}>项目详情</button>
           <button className="nav-item" onClick={() => setTerminalOpen(true)}>终端</button>
           <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>诊断</button>
         </nav>
@@ -442,7 +573,49 @@ export default function App() {
         {projectError && <div className="error-banner">{projectError}<button onClick={() => setProjectError(null)}>关闭</button></div>}
         {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice(null)}>关闭</button></div>}
 
-        {!project ? (
+        {view === "pipeline" ? (
+          <>
+            <PipelineView
+              repos={repos}
+              activeRepo={repos.find((item) => item.id === activeRepoId) ?? null}
+              templates={repoTemplates}
+              snapshot={project}
+              drift={drift}
+              busy={busy}
+              onSelectRepo={setActiveRepoId}
+              onAddRepo={(repository, branch, path) => void addRepo(repository, branch, path)}
+              onRefreshRepos={() => void loadRepos()}
+              onSyncRepo={(id) => void run(buildRepoPullArgs(id))}
+              onUseTemplate={(template) => void useTemplate(template)}
+              onCustomInit={() => {
+                const name = window.prompt("新配置名称（不依赖模板）", "my-service");
+                if (name?.trim()) void run(buildCustomInitArgs(name.trim()));
+              }}
+              onEditFile={(id, template, file) => void readTemplateFile(id, template, file)}
+              onCommitTemplate={(id, template, message, push) => void commitTemplate(id, template, message, push)}
+              onBuild={(custom) => { void run(buildStartArgs("custom", custom, engine)); }}
+              onStart={(image) => { void run(buildStartArgs("image", image, engine)); }}
+              onShowDiff={(image) => void run(["templates", "drift", "--project", project?.root ?? "", "--json"])}
+              onOpenProject={() => void chooseProject()}
+            />
+            {repoEditor && (
+              <section className="panel repo-editor">
+                <div className="panel-heading">
+                  <div><p className="eyebrow">TEMPLATE FILE</p><h2>{repoEditor.template}/{repoEditor.file}</h2></div>
+                  <button className="small" onClick={() => setRepoEditor(null)}>关闭</button>
+                </div>
+                <textarea readOnly value={repoEditor.content} spellCheck={false} />
+                <p className="muted">
+                  {canEditRepo(repos.find((item) => item.id === repoEditor.id) ?? null)
+                    ? "自有仓库：在管道中填写提交信息并执行 git commit / push。"
+                    : "官方模板只读；请用「使用」复制到项目 Custom 后再编辑。"}
+                </p>
+                <button className="secondary small" disabled={busy}
+                  onClick={() => { void saveRepoFile(); }}>说明</button>
+              </section>
+            )}
+          </>
+        ) : !project ? (
           <div className="empty-state">
             <h2>从一个项目开始管理容器环境</h2>
             <p>Deck 把容器配置（Dockerfile / Compose / .env）放进 git 仓库管理，按模板 → 自定义 → 构建快照三层组织，可复现、可迁移、不锁死在具体项目。</p>

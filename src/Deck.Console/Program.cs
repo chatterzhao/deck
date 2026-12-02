@@ -1203,17 +1203,20 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
 
     var repoReadCommand = new Command("read", "读取模板文件")
     {
+        repoJsonOption,
         new Argument<string>("id", "仓库 id"),
         new Option<string>("--template", "模板名") { IsRequired = true },
         new Option<string>("--file", "文件名") { IsRequired = true },
     };
     var repoReadTemplateOption = (Option<string>)repoReadCommand.Options.Single(o => o.Name == "template");
     var repoReadFileOption = (Option<string>)repoReadCommand.Options.Single(o => o.Name == "file");
-    repoReadCommand.SetHandler(async (string id, string template, string file) =>
+    repoReadCommand.SetHandler(async (bool json, string id, string template, string file) =>
     {
         var service = services.GetRequiredService<ITemplateRepositoryService>();
-        Console.WriteLine(await service.ReadFileAsync(id, template, file, CancellationToken.None));
-    }, (Argument<string>)repoReadCommand.Arguments.Single(), repoReadTemplateOption, repoReadFileOption);
+        var content = await service.ReadFileAsync(id, template, file, CancellationToken.None);
+        if (json) PrintJson(new TemplateFileContent { Content = content }, DeckJsonSerializerContext.Default.TemplateFileContent);
+        else Console.WriteLine(content);
+    }, repoJsonOption, (Argument<string>)repoReadCommand.Arguments.Single(), repoReadTemplateOption, repoReadFileOption);
     repoCommand.AddCommand(repoReadCommand);
 
     templatesCommand.AddCommand(repoCommand);

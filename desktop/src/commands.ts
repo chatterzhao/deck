@@ -59,3 +59,55 @@ export function buildTemplatesUpdateArgs(): string[] {
 export function buildTemplatesConfigArgs(): string[] {
   return ["templates", "config"];
 }
+
+/** 模板仓库工作副本命令（CLI 新增，桌面端通过 run_deck_json 获取结构化结果）。 */
+export function buildRepoListArgs(): string[] {
+  return ["templates", "repo", "list", "--json"];
+}
+
+export function buildRepoAddArgs(repository: string, branch: string, path?: string): string[] {
+  return [
+    "templates", "repo", "add", repository,
+    "--branch", branch, "--json",
+    ...(path && path.trim() ? ["--path", path.trim()] : []),
+  ];
+}
+
+export function buildRepoTemplatesArgs(id: string): string[] {
+  return ["templates", "repo", "templates", id, "--json"];
+}
+
+export function buildRepoStatusArgs(id: string): string[] {
+  return ["templates", "repo", "status", id, "--json"];
+}
+
+export function buildRepoReadArgs(id: string, template: string, file: string): string[] {
+  return ["templates", "repo", "read", id, "--template", template, "--file", file, "--json"];
+}
+
+export function buildRepoCommitArgs(id: string, template: string, message: string, push: boolean): string[] {
+  return [
+    "templates", "repo", "commit", id,
+    "--template", template, "--message", message,
+    ...(push ? ["--push"] : []), "--json",
+  ];
+}
+
+export function buildRepoPullArgs(id: string): string[] {
+  return ["templates", "repo", "pull", id, "--json"];
+}
+
+/** 直接创建独立 custom（不依赖模板）。 */
+export function buildCustomInitArgs(name: string): string[] {
+  return ["custom", "init", name];
+}
+
+/** 检测 custom 与 images 快照的漂移。 */
+export function buildDriftArgs(projectRoot: string): string[] {
+  return ["templates", "drift", "--project", projectRoot, "--json"];
+}
+
+/** 把仓库模板复制到指定项目成为 custom（在目标项目 cwd 下执行）。 */
+export function buildTemplateUseArgs(name: string, template: string): string[] {
+  return ["custom", "create", name, template];
+}

@@ -26,6 +26,7 @@ namespace Deck.Core.Serialization;
 [JsonSerializable(typeof(TemplateRepositoryStatus))]
 [JsonSerializable(typeof(TemplateRepositoryCommitResult))]
 [JsonSerializable(typeof(TemplateRepositoryPullResult))]
+[JsonSerializable(typeof(TemplateFileContent))]
 [JsonSerializable(typeof(List<TemplateRepository>))]
 [JsonSerializable(typeof(List<RepositoryTemplate>))]
 [JsonSerializable(typeof(List<TemplateFile>))]

@@ -237,6 +237,7 @@ pub fn run() {
             git_custom_status,
             git_custom_commit,
             git_push,
+            run_deck_json,
             run_deck,
             cancel_operation,
             terminal_open,
@@ -632,6 +633,50 @@ fn git_custom_commit(root: String, name: String, message: String) -> Result<(), 
 #[tauri::command]
 fn git_push(root: String) -> Result<String, String> {
     run_git(&root, &["push"])
+}
+
+/// 一次性执行 Deck CLI 命令并捕获 stdout/stderr，供桌面端解析 `--json` 输出。
+/// 与 run_deck 不同：不走 Channel 流式输出，适合 repo list/templates/status/drift 等短查询。
+#[tauri::command]
+fn run_deck_json(cli_path: String, args: Vec<String>, cwd: String) -> Result<String, String> {
+    let mut command = Command::new(&cli_path);
+    command
+        .args(&args)
+        .current_dir(&cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("启动 Deck 命令失败: {error}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() { format!("deck {} 退出码 {}", args.join(" "), output.status) } else { stderr });
+    }
+
+    Ok(extract_json_output(&stdout))
+}
+
+/// CLI 在 JSON 前会输出日志行（如 `info: Deck.Console[0]`），其中可能含 `[`。
+/// 因此按行扫描，只接受"行首即为 { 或 [" 的位置作为 JSON 起点。
+fn extract_json_output(stdout: &str) -> String {
+    let mut offset = 0usize;
+    for line in stdout.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            let leading = line.len() - trimmed.len();
+            return stdout[offset + leading..].to_string();
+        }
+        offset += line.len();
+    }
+    stdout.to_string()
 }
 
 #[tauri::command]
@@ -1072,6 +1117,22 @@ mod tests {
         assert!(!is_valid_repository("rm -rf /"));
         assert!(!is_valid_repository(""));
         assert!(!is_valid_repository("https://a/b\nmalicious"));
+    }
+
+    #[test]
+    fn json_output_skips_cli_log_prefix() {
+        let stdout = "2026-12-01 info: Deck.Console[0]\n      called\n{\n  \"success\": true\n}\n";
+        let extracted = extract_json_output(stdout);
+        assert!(extracted.starts_with('{'));
+        assert!(serde_json::from_str::<serde_json::Value>(&extracted).is_ok());
+    }
+
+    #[test]
+    fn json_output_handles_array_and_log_brackets() {
+        let stdout = "info: X[12]\n[{\"id\":\"a\"}]\n";
+        let extracted = extract_json_output(stdout);
+        assert!(extracted.starts_with('['));
+        assert!(serde_json::from_str::<serde_json::Value>(&extracted).is_ok());
     }
 
     #[test]
