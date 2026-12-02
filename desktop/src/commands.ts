@@ -107,6 +107,11 @@ export function buildDriftArgs(projectRoot: string): string[] {
   return ["templates", "drift", "--project", projectRoot, "--json"];
 }
 
+/** 读取项目下所有 custom 的血缘与一致性状态。 */
+export function buildCustomLineageArgs(projectRoot: string): string[] {
+  return ["custom", "lineage", "--project", projectRoot, "--json"];
+}
+
 /** 把仓库模板复制到指定项目成为 custom（在目标项目 cwd 下执行）。 */
 export function buildTemplateUseArgs(name: string, template: string): string[] {
   return ["custom", "create", name, template];

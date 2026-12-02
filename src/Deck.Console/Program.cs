@@ -849,7 +849,49 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
         }
     }, customInitNameArg);
     customCommand.AddCommand(initCommand);
-    
+
+    // custom lineage 子命令 - 只读展示 custom 与上游的一致性（内容哈希）
+    var lineageJsonOption = new Option<bool>("--json", "以 JSON 输出，供桌面端消费");
+    var lineageProjectOption = new Option<string?>("--project", "项目根目录，缺省为当前目录");
+    var lineageNameArg = new Argument<string?>("config-name") { Description = "配置名称（可选，缺省全部）", Arity = ArgumentArity.ZeroOrOne };
+    var lineageCommand = new Command("lineage", "查看 custom 与上游模板的一致性")
+    {
+        lineageJsonOption, lineageProjectOption, lineageNameArg,
+    };
+    lineageCommand.SetHandler(async (bool json, string? project, string? name) =>
+    {
+        var service = services.GetRequiredService<ICustomLineageService>();
+        var root = Path.GetFullPath(project ?? Directory.GetCurrentDirectory());
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            var status = await service.GetStatusAsync(root, name.Trim(), CancellationToken.None);
+            if (json) PrintJson(status, DeckJsonSerializerContext.Default.CustomLineageStatus);
+            else
+            {
+                var display = services.GetRequiredService<IConsoleDisplay>();
+                display.ShowInfo($"{status.CustomName}: {status.Label}");
+                if (!string.IsNullOrEmpty(status.Source?.Template))
+                    display.ShowInfo($"  来源模板: {status.Source.Template} · 仓库: {status.Source.Repository}");
+            }
+            return;
+        }
+
+        var report = await service.GetReportAsync(root, CancellationToken.None);
+        if (json) PrintJson(report, DeckJsonSerializerContext.Default.CustomLineageReport);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"项目: {report.ProjectRoot} · custom 数: {report.Customs.Count}");
+            foreach (var item in report.Customs)
+            {
+                display.ShowInfo($"  {item.CustomName}: {item.Label}");
+                if (!string.IsNullOrEmpty(item.Source?.Template))
+                    display.ShowInfo($"    来源 {item.Source.Template} · {item.Source.SourceHash[..Math.Min(12, item.Source.SourceHash.Length)]}");
+            }
+        }
+    }, lineageJsonOption, lineageProjectOption, lineageNameArg);
+    customCommand.AddCommand(lineageCommand);
+
     // custom edit 子命令
     var customEditConfigNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
     var customEditOpenOption = new Option<bool>(["--open"], "使用系统默认程序打开配置文件");

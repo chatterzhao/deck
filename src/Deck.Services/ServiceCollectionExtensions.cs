@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEnvironmentConfigurationService, EnvironmentConfigurationService>();
         services.AddSingleton<IRemoteTemplatesService, RemoteTemplatesService>();
         services.AddSingleton<IConfigurationDriftService, ConfigurationDriftService>();
+        services.AddSingleton<ICustomLineageService, CustomLineageService>();
         services.AddSingleton<ITemplateRepositoryService, TemplateRepositoryService>();
         services.AddSingleton<IInteractiveSelectionService, InteractiveSelectionService>();
         services.AddSingleton<IAdvancedInteractiveSelectionService, AdvancedInteractiveSelectionService>();

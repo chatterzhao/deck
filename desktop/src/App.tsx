@@ -32,9 +32,11 @@ import {
 import {
   buildTemplatesConfigArgs, buildTemplatesUpdateArgs, buildRepoListArgs, buildRepoAddArgs,
   buildRepoTemplatesArgs, buildRepoReadArgs, buildRepoCommitArgs, buildRepoPullArgs,
-  buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs,
+  buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs, buildCustomLineageArgs,
 } from "./commands";
 import PipelineView from "./PipelineView";
+import CanvasView from "./CanvasView";
+import { parseLineage, type LineageReport } from "./lineage";
 import {
   canEditRepo, parseDrift, parseRepoList, parseRepoTemplates,
   type Repo, type RepoTemplate, type ProjectDrift,
@@ -82,11 +84,13 @@ export default function App() {
   const [repoInput, setRepoInput] = useState("");
   const [branchInput, setBranchInput] = useState("main");
   const [sourceBusy, setSourceBusy] = useState(false);
-  const [view, setView] = useState<"pipeline" | "workbench">("pipeline");
+  const [view, setView] = useState<"canvas" | "pipeline" | "workbench">("canvas");
   const [repos, setRepos] = useState<Repo[]>([]);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [repoTemplates, setRepoTemplates] = useState<RepoTemplate[]>([]);
   const [drift, setDrift] = useState<ProjectDrift | null>(null);
+  const [lineage, setLineage] = useState<LineageReport | null>(null);
+  const [inspected, setInspected] = useState<{ label: string; subtitle: string; path?: string } | null>(null);
   const [repoEditor, setRepoEditor] = useState<{ id: string; template: string; file: string; content: string } | null>(null);
   const operationRef = useRef<string | null>(null);
   const operationChannels = useRef(new Set<Channel<OperationMessage>>());
@@ -188,9 +192,23 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRepoId]);
 
+  const loadLineage = async () => {
+    if (!project) return;
+    try {
+      setLineage(parseLineage(await callJson(buildCustomLineageArgs(project.root))));
+    } catch (error) {
+      setProjectError(`读取血缘失败: ${String(error)}`);
+    }
+  };
+
   useEffect(() => {
-    if (project) void loadDrift();
-    else setDrift(null);
+    if (project) {
+      void loadDrift();
+      void loadLineage();
+    } else {
+      setDrift(null);
+      setLineage(null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project]);
 
@@ -351,7 +369,9 @@ export default function App() {
 
   const refresh = async () => {
     if (!project) return;
-    setProject(await invoke<Snapshot>("scan_project", { root: project.root }));
+    const snapshot = await invoke<Snapshot>("scan_project", { root: project.root });
+    setProject(snapshot);
+    await Promise.all([loadDrift(), loadLineage(), loadRepos()]);
   };
 
   const run = async (args: string[]) => {
@@ -535,6 +555,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">D</span><div><strong>Deck</strong><small>Desktop</small></div></div>
         <nav>
+          <button className={`nav-item ${view === "canvas" ? "active" : ""}`} onClick={() => setView("canvas")}>血缘画布</button>
           <button className={`nav-item ${view === "pipeline" ? "active" : ""}`} onClick={() => setView("pipeline")}>配置管道</button>
           <button className={`nav-item ${view === "workbench" ? "active" : ""}`} onClick={() => setView("workbench")}>项目详情</button>
           <button className="nav-item" onClick={() => setTerminalOpen(true)}>终端</button>
@@ -573,7 +594,39 @@ export default function App() {
         {projectError && <div className="error-banner">{projectError}<button onClick={() => setProjectError(null)}>关闭</button></div>}
         {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice(null)}>关闭</button></div>}
 
-        {view === "pipeline" ? (
+        {view === "canvas" ? (
+          <>
+            <CanvasView
+              repos={repos}
+              activeRepo={repos.find((item) => item.id === activeRepoId) ?? null}
+              templates={repoTemplates}
+              snapshot={project}
+              lineage={lineage}
+              busy={busy}
+              onSelectRepo={setActiveRepoId}
+              onAddRepo={() => { setView("pipeline"); }}
+              onRefreshRepos={() => void loadRepos()}
+              onUseTemplate={(template) => void useTemplate(template)}
+              onCustomInit={() => {
+                const name = window.prompt("新配置名称（不依赖模板）", "my-service");
+                if (name?.trim()) void run(buildCustomInitArgs(name.trim()));
+              }}
+              onBuild={(custom) => { void run(buildStartArgs("custom", custom, engine)); }}
+              onStart={(image) => { void run(buildStartArgs("image", image, engine)); }}
+              onInspect={(data) => setInspected({ label: data.label, subtitle: data.subtitle, path: data.path })}
+            />
+            {inspected && (
+              <section className="panel canvas-inspect">
+                <div className="panel-heading">
+                  <div><p className="eyebrow">NODE</p><h2>{inspected.label}</h2></div>
+                  <button className="small" onClick={() => setInspected(null)}>关闭</button>
+                </div>
+                <p>{inspected.subtitle}</p>
+                {inspected.path && <code>{inspected.path}</code>}
+              </section>
+            )}
+          </>
+        ) : view === "pipeline" ? (
           <>
             <PipelineView
               repos={repos}

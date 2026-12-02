@@ -1,0 +1,39 @@
+/** custom 血缘与一致性状态的桌面端模型，对应 CLI custom lineage --json。 */
+
+export type CustomSource = {
+  template: string;
+  repository: string;
+  sourceHash: string;
+  createdAt: string;
+};
+
+export type CustomLineage = {
+  customName: string;
+  customPath: string;
+  source: CustomSource | null;
+  currentHash: string;
+  matchesSource: boolean;
+  templateAvailable: boolean;
+  currentTemplateHash?: string | null;
+  upstreamChanged: boolean;
+  label: string;
+};
+
+export type LineageReport = {
+  projectRoot: string;
+  customs: CustomLineage[];
+};
+
+export function parseLineage(text: string): LineageReport {
+  const value = JSON.parse(text);
+  if (!value || !Array.isArray(value.customs)) throw new Error("血缘报告格式无效");
+  return value as LineageReport;
+}
+
+/** 画布节点上的一致性徽章：只有真正与上游一致才显示"与上游一致"。 */
+export function lineageBadge(item: CustomLineage | null): { text: string; kind: "same" | "modified" | "independent" } {
+  if (!item) return { text: "未知", kind: "independent" };
+  if (!item.source?.template) return { text: "独立配置", kind: "independent" };
+  if (item.matchesSource) return { text: item.upstreamChanged ? "未改 · 上游已更新" : "与上游一致", kind: "same" };
+  return { text: "已修改", kind: "modified" };
+}

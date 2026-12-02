@@ -24,14 +24,19 @@ public class DirectoryManagementService : IDirectoryManagementService
     private const string MetadataFileName = ".deck-metadata";
     private const string GitIgnoreFileName = ".gitignore";
 
+    private readonly ICustomLineageService _customLineageService;
+
     public DirectoryManagementService(
         ILogger<DirectoryManagementService> logger,
         IFileSystemService fileSystemService,
-        IImagePermissionService imagePermissionService)
+        IImagePermissionService imagePermissionService,
+        ICustomLineageService? customLineageService = null)
     {
         _logger = logger;
         _fileSystemService = fileSystemService;
         _imagePermissionService = imagePermissionService;
+        _customLineageService = customLineageService ?? new CustomLineageService(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CustomLineageService>.Instance);
     }
 
     /// <summary>
@@ -713,6 +718,24 @@ public class DirectoryManagementService : IDirectoryManagementService
         return Path.Combine(currentPath, DeckDirName, ImagesDirName, imageName);
     }
 
+    /// <summary>读取当前项目 config.json 中配置的模板仓库地址（仅用于血缘记录）。</summary>
+    private static async Task<string> ReadConfiguredRepositoryAsync()
+    {
+        try
+        {
+            var configPath = Path.Combine(Directory.GetCurrentDirectory(), DeckDirName, "config.json");
+            if (!File.Exists(configPath)) return string.Empty;
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
+            if (document.RootElement.TryGetProperty("remoteTemplates", out var remote)
+                && remote.TryGetProperty("repository", out var repository))
+            {
+                return repository.GetString() ?? string.Empty;
+            }
+        }
+        catch { /* 血缘记录不应阻断创建流程 */ }
+        return string.Empty;
+    }
+
     /// <summary>
     /// 从模板创建Custom配置
     /// </summary>
@@ -728,6 +751,11 @@ public class DirectoryManagementService : IDirectoryManagementService
                 _logger.LogError("模板目录不存在: {TemplateDir}", templateDir);
                 return false;
             }
+            if (Directory.Exists(customDir))
+            {
+                _logger.LogWarning("自定义配置已存在，拒绝覆盖: {CustomDir}", customDir);
+                return false;
+            }
 
             // 创建目标目录
             Directory.CreateDirectory(customDir);
@@ -735,12 +763,23 @@ public class DirectoryManagementService : IDirectoryManagementService
             // 复制所有文件，包括隐藏文件
             await _fileSystemService.CopyDirectoryAsync(templateDir, customDir, true);
 
-            // 更新PROJECT_NAME避免冲突
+            // 更新PROJECT_NAME避免冲突；名称与模板相同时内容不变，哈希可严格相等
             var envFile = Path.Combine(customDir, ".env");
             if (File.Exists(envFile))
             {
                 await UpdateProjectNameInEnvAsync(envFile, customName);
             }
+
+            // 写入血缘标记：记录来源模板与"复制完成时"的内容哈希。
+            // 哈希在 ProjectName 改写之后计算，保证默认同名时可严格比对。
+            var repository = await ReadConfiguredRepositoryAsync();
+            await _customLineageService.WriteSourceAsync(customDir, new CustomSourceInfo
+            {
+                Template = templateName,
+                Repository = repository,
+                SourceHash = _customLineageService.ComputeDirectoryHash(customDir),
+                CreatedAt = DateTimeOffset.UtcNow.ToString("o"),
+            });
 
             _logger.LogInformation("已从模板创建Custom配置: {TemplateName} -> {CustomName}", templateName, customName);
             return true;

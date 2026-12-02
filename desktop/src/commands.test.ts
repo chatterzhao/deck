@@ -17,6 +17,7 @@ import {
   buildCustomInitArgs,
   buildDriftArgs,
   buildTemplateUseArgs,
+  buildCustomLineageArgs,
 } from "./commands";
 
 describe("desktop Deck command construction", () => {
@@ -80,5 +81,6 @@ describe("desktop Deck command construction", () => {
     expect(buildCustomInitArgs("my-service")).toEqual(["custom", "init", "my-service"]);
     expect(buildDriftArgs("/demo")).toEqual(["templates", "drift", "--project", "/demo", "--json"]);
     expect(buildTemplateUseArgs("mine", "nodejs-default")).toEqual(["custom", "create", "mine", "nodejs-default"]);
+    expect(buildCustomLineageArgs("/demo")).toEqual(["custom", "lineage", "--project", "/demo", "--json"]);
   });
 });

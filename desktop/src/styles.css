@@ -408,3 +408,50 @@ code { font-family: var(--mono); color: #a8d3ff; }
 @media (max-width: 1200px) {
   .pipeline-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* 血缘画布：ComfyUI 式节点图 */
+.canvas-view { display: flex; flex-direction: column; height: calc(100vh - 150px); min-height: 520px; }
+.canvas-toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.canvas-toolbar h1 { margin: 2px 0 6px; font-size: 20px; }
+.canvas-toolbar p { margin: 0; }
+.canvas-actions { display: flex; gap: 8px; }
+.canvas-legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 12px 0 8px; font-size: 12px; color: var(--muted); }
+.canvas-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.dot-source { background: #378add; }
+.dot-custom { background: #1d9e75; }
+.dot-image { background: #ba7517; }
+.dot-container { background: #7f77dd; }
+.canvas-stage { flex: 1; min-height: 420px; border: 0.5px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.react-flow__attribution { display: none; }
+.canvas-node {
+  position: relative; min-width: 190px; max-width: 240px; padding: 10px 12px;
+  border-radius: 9px; border: 0.5px solid var(--border); background: var(--panel-2);
+  display: flex; flex-direction: column; gap: 4px; cursor: pointer;
+}
+.canvas-node.selected { border-color: var(--accent); }
+.canvas-node strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-node small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-node-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.canvas-node-kind { font-size: 10px; color: var(--muted); }
+.node-repo, .node-template { border-left: 3px solid #378add; }
+.node-custom { border-left: 3px solid #1d9e75; }
+.node-image { border-left: 3px solid #ba7517; }
+.node-container { border-left: 3px solid #7f77dd; }
+.canvas-badge { font-size: 10px; padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+.badge-same { color: #9fe1cb; border: 0.5px solid #1d9e75; }
+.badge-modified { color: #fac775; border: 0.5px solid #ba7517; }
+.badge-independent { color: var(--muted); border: 0.5px solid var(--border); }
+.badge-readonly { color: #85b7eb; border: 0.5px solid #378add; }
+.badge-editable { color: #9fe1cb; border: 0.5px solid #1d9e75; }
+.canvas-plus {
+  position: absolute; right: -13px; top: 50%; transform: translateY(-50%);
+  width: 24px; height: 24px; border-radius: 50%; padding: 0; font-size: 16px;
+  background: var(--panel-2); border: 0.5px solid var(--accent); color: var(--accent); z-index: 2;
+}
+.canvas-node.node-template .canvas-plus { border-color: #5dcaa5; color: #9fe1cb; }
+.canvas-node.node-custom .canvas-plus { border-color: #ef9f27; color: #fac775; }
+.canvas-node.node-container .canvas-plus { border-color: #afa9ec; color: #cecbf6; }
+.canvas-handle { width: 7px; height: 7px; background: var(--muted); border: none; }
+.canvas-inspect { margin-top: 10px; }
+.canvas-inspect code { color: var(--muted); font-size: 12px; word-break: break-all; }
