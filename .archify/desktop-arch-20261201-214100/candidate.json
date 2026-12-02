@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Deck Desktop 内部架构",
+    "locale": "zh-CN",
+    "output": "docs/desktop-architecture.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "git@gitee-zhaoquan:zhaoquan/deck.git",
+      "revision": "378429ca0022de48369e98b1df3d1e56453fc6ed",
+      "link_mode": "local-only"
+    }
+  },
+  "components": [
+    {
+      "id": "user", "type": "external", "label": "用户",
+      "sublabel": "画布 / 容器列表 / 设置", "pos": [40, 260], "size": [130, 62]
+    },
+    {
+      "id": "react", "type": "frontend", "label": "React 视图层",
+      "sublabel": "单一画布 + 节点详情", "pos": [230, 260], "size": [140, 66],
+      "tag": "i18n · 主题",
+      "sources": [
+        { "path": "desktop/src/App.tsx", "line": 450, "end_line": 500 },
+        { "path": "desktop/src/CanvasView.tsx", "line": 1, "end_line": 30 }
+      ]
+    },
+    {
+      "id": "viewmodel", "type": "backend", "label": "App 状态与动作",
+      "sublabel": "项目 / 血缘 / 漂移 / 偏好", "pos": [440, 260], "size": [150, 66],
+      "sources": [{ "path": "desktop/src/App.tsx", "line": 60, "end_line": 100 }]
+    },
+    {
+      "id": "ipc", "type": "messagebus", "label": "Tauri invoke / Channel",
+      "sublabel": "结构化 argv，无 shell 拼接", "pos": [670, 260], "size": [150, 66],
+      "sources": [{ "path": "desktop/src-tauri/src/lib.rs", "line": 228, "end_line": 247 }]
+    },
+    {
+      "id": "scan", "type": "backend", "label": "只读扫描",
+      "sublabel": "scan_project / config file", "pos": [670, 100], "size": [150, 62],
+      "sources": [
+        { "path": "desktop/src-tauri/src/lib.rs", "line": 342, "end_line": 342 },
+        { "path": "desktop/src-tauri/src/lib.rs", "line": 566, "end_line": 569 }
+      ]
+    },
+    {
+      "id": "json", "type": "backend", "label": "run_deck_json",
+      "sublabel": "repo / drift / lineage --json", "pos": [670, 420], "size": [150, 62],
+      "sources": [{ "path": "desktop/src-tauri/src/lib.rs", "line": 641, "end_line": 641 }]
+    },
+    {
+      "id": "runner", "type": "backend", "label": "Deck Runner",
+      "sublabel": "run_deck · 流式 stdout/stderr", "pos": [900, 260], "size": [150, 66],
+      "sources": [{ "path": "desktop/src-tauri/src/lib.rs", "line": 683, "end_line": 700 }]
+    },
+    {
+      "id": "pty", "type": "backend", "label": "PTY Manager",
+      "sublabel": "portable-pty · 多标签终端", "pos": [900, 100], "size": [150, 62],
+      "sources": [{ "path": "desktop/src-tauri/src/lib.rs", "line": 228, "end_line": 247 }]
+    },
+    {
+      "id": "cli", "type": "external", "label": "deck CLI",
+      "sublabel": "唯一业务事实来源", "pos": [1120, 260], "size": [140, 66],
+      "tag": "外部二进制",
+      "sources": [{ "path": "desktop/src-tauri/tauri.conf.json", "line": 29, "end_line": 29 }]
+    },
+    {
+      "id": "settings", "type": "database", "label": "settings.json",
+      "sublabel": "偏好 / 项目列表", "pos": [440, 440], "size": [150, 60]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region", "label": "Tauri Rust Core",
+      "wraps": ["ipc", "scan", "json", "runner", "pty"]
+    }
+  ],
+  "connections": [
+    { "id": "u-react", "from": "user", "to": "react", "label": "交互", "variant": "emphasis" },
+    { "id": "react-vm", "from": "react", "to": "viewmodel", "label": "state", "variant": "emphasis" },
+    { "id": "vm-ipc", "from": "viewmodel", "to": "ipc", "label": "invoke", "variant": "emphasis" },
+    { "id": "ipc-scan", "from": "ipc", "to": "scan", "label": "本地读取", "fromSide": "right", "toSide": "bottom" },
+    { "id": "ipc-json", "from": "ipc", "to": "json", "label": "结构化查询", "fromSide": "right", "toSide": "top" },
+    { "id": "ipc-runner", "from": "ipc", "to": "runner", "label": "长操作" },
+    { "id": "ipc-pty", "from": "ipc", "to": "pty", "label": "终端流", "fromSide": "top", "toSide": "bottom" },
+    { "id": "runner-cli", "from": "runner", "to": "cli", "label": "argv + cwd", "variant": "emphasis" },
+    { "id": "json-cli", "from": "json", "to": "cli", "label": "--json", "variant": "dashed", "fromSide": "bottom", "toSide": "right" },
+    { "id": "vm-settings", "from": "viewmodel", "to": "settings", "label": "持久化", "fromSide": "bottom", "toSide": "left" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan", "title": "单一视图",
+      "items": [
+        "画布是唯一主视图：仓库→模板→Custom→images→容器",
+        "节点详情面板承载所有操作，不再多视图切换",
+        "容器列表与画布右端节点一一对应"
+      ]
+    },
+    {
+      "dot": "emerald", "title": "事实来源",
+      "items": [
+        "CLI 负责全部业务逻辑；桌面端不拼 podman/docker 命令",
+        "短查询走 run_deck_json，长操作走 Channel 流式输出"
+      ]
+    },
+    {
+      "dot": "rose", "title": "边界",
+      "items": [
+        "文件写入仅限 custom 层，路径校验拒绝 ..",
+        "官方仓库只读；更新检查只读 Releases，不自动安装"
+      ]
+    }
+  ]
+}
