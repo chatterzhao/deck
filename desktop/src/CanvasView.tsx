@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  ReactFlow, Background, Controls, Handle, Position, MarkerType, useNodesState,
+  ReactFlow, Background, Controls, Handle, Position, MarkerType,
   type Node, type Edge, type NodeProps, type NodeTypes, type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -266,15 +266,14 @@ export default function CanvasView(props: CanvasProps) {
   }, [repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onChangeRepo,
       onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, focusNode, engines, onBuildWithEngine, t]);
 
-  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
   const flowRef = useRef<ReactFlowInstance<Node, Edge> | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
   const focusFirst = useCallback(() => {
-    const first = rfNodes.find((node) => node.id.startsWith("repo:")) ?? rfNodes[0];
+    const first = nodes.find((node) => node.id.startsWith("repo:")) ?? nodes[0];
     if (!first || !flowRef.current) return;
     flowRef.current.fitView({ nodes: [{ id: first.id }], duration: 400, padding: 0.6, maxZoom: 1.1 });
-  }, [rfNodes]);
+  }, [nodes]);
 
   // 终端抽屉开关会改变画布容器尺寸；尺寸变化后重算 fitView，避免节点被挤出可视区。
   useEffect(() => {
@@ -288,13 +287,6 @@ export default function CanvasView(props: CanvasProps) {
     observer.observe(stage);
     return () => { observer.disconnect(); window.clearTimeout(timer); };
   }, []);
-  useEffect(() => {
-    setRfNodes((current) => nodes.map((node) => {
-      const previous = current.find((item) => item.id === node.id);
-      return previous ? { ...node, position: previous.position } : node;
-    }));
-  }, [nodes, setRfNodes]);
-
   return (
     <div className="canvas-view">
       <div className="canvas-toolbar">
@@ -316,9 +308,13 @@ export default function CanvasView(props: CanvasProps) {
       </div>
       <div className="canvas-stage" ref={stageRef}>
         <ReactFlow
-          nodes={rfNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
-          onInit={(instance) => { flowRef.current = instance; }}
-          fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+          nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+          onInit={(instance) => {
+            flowRef.current = instance;
+            // 挂载时不立刻 fitView：此时终端抽屉/布局可能仍在变化，容器尺寸不稳定，
+            // ReactFlow 会以错误尺寸算出 transform，把节点移出视口。
+            requestAnimationFrame(() => requestAnimationFrame(() => instance.fitView({ padding: 0.15, maxZoom: 1 })));
+          }}
           minZoom={0.2} maxZoom={2} proOptions={{ hideAttribution: true }}
           nodesDraggable nodesConnectable={false} elementsSelectable
         >

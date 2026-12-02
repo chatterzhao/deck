@@ -580,4 +580,3 @@ button.mini.danger { color: var(--danger); border-color: var(--danger-border); }
 .canvas-project-info .project-path { font-size: 9px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
 .canvas-project-info .config-name { font-size: 11px; color: var(--accent); font-family: var(--mono); }
 .canvas-controls { position: absolute; left: 10px; bottom: 10px; z-index: 5; display: flex; align-items: flex-end; gap: 8px; }
-.canvas-controls .react-flow__controls { position: static; box-shadow: none; }
