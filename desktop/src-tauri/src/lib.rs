@@ -52,6 +52,8 @@ struct ResourceInfo {
     build_status: Option<String>,
     created_at: Option<String>,
     last_started: Option<String>,
+    /// images 构建时使用的容器引擎
+    engine: Option<String>,
     files: Vec<ResourceFile>,
 }
 
@@ -204,6 +206,7 @@ struct ImageMetadata {
     build_status: Option<u8>,
     created_at: Option<String>,
     last_started: Option<String>,
+    engine: Option<String>,
 }
 
 impl ImageMetadata {
@@ -240,6 +243,7 @@ pub fn run() {
             run_deck_json,
             run_deck,
             cancel_operation,
+            check_update,
             terminal_open,
             terminal_write,
             terminal_resize,
@@ -481,6 +485,7 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
             build_status: metadata.as_ref().and_then(ImageMetadata::build_status_label),
             created_at: metadata.as_ref().and_then(|item| item.created_at.clone()),
             last_started: metadata.as_ref().and_then(|item| item.last_started.clone()),
+            engine: metadata.as_ref().and_then(|item| item.engine.clone()),
             files: scan_config_files(&path),
         });
     }
@@ -813,6 +818,64 @@ fn cancel_operation(state: tauri::State<'_, AppState>, operation_id: String) -> 
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// 检查更新：Rust 侧发 HTTPS 请求，避免 WebView fetch 受 CSP / 代理影响。
+/// App Store 构建由 channel=appstore 接管，不查 GitHub。
+#[tauri::command]
+fn check_update(current: String, channel: String) -> Result<serde_json::Value, String> {
+    // CLI 返回形如 "deck 1.1.0"，先剥离非数字前缀再比较。
+    let current = current.trim().trim_start_matches(|c: char| !c.is_ascii_digit()).to_string();
+    if channel == "appstore" {
+        return Ok(serde_json::json!({
+            "channel": "appstore", "current": current, "latest": "", "tag": "",
+            "notes": "", "publishedAt": "", "downloadPage": "", "hasUpdate": false
+        }));
+    }
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("deck-desktop")
+        .build()
+        .map_err(|e| format!("HTTP 客户端初始化失败: {e}"))?;
+    let response = client
+        .get("https://api.github.com/repos/chatterzhao/deck/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|e| format!("请求失败: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub API 返回 {}", response.status()));
+    }
+    let body: serde_json::Value = response.json().map_err(|e| format!("解析失败: {e}"))?;
+    let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let latest = tag.trim_start_matches('v').to_string();
+    let page = body.get("html_url").and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/chatterzhao/deck/releases/latest").to_string();
+    Ok(serde_json::json!({
+        "channel": "github",
+        "current": current,
+        "latest": latest,
+        "tag": tag,
+        "notes": body.get("body").and_then(|v| v.as_str()).unwrap_or(""),
+        "publishedAt": body.get("published_at").and_then(|v| v.as_str()).unwrap_or(""),
+        "downloadPage": page,
+        "hasUpdate": !latest.is_empty() && compare_versions(&latest, &current) > 0
+    }))
+}
+
+fn compare_versions(a: &str, b: &str) -> i32 {
+    let parse = |v: &str| -> Vec<i32> {
+        v.trim_start_matches(|c: char| !c.is_ascii_digit())
+            .split(['.', '-'])
+            .map(|part| part.parse::<i32>().unwrap_or(0))
+            .collect()
+    };
+    let (pa, pb) = (parse(a), parse(b));
+    for i in 0..pa.len().max(pb.len()) {
+        let diff = pa.get(i).copied().unwrap_or(0) - pb.get(i).copied().unwrap_or(0);
+        if diff != 0 { return diff; }
+    }
+    0
 }
 
 #[tauri::command]

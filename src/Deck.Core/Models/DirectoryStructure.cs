@@ -157,6 +157,12 @@ public class ImageMetadata
     public Dictionary<string, string> RuntimeVariables { get; set; } = new();
 
     /// <summary>
+    /// 构建/启动该快照时使用的容器引擎（podman/docker/kiri）。
+    /// 每个快照独立记录，容器列表据此显示真实引擎。
+    /// </summary>
+    public string? Engine { get; set; }
+
+    /// <summary>
     /// 构建时变量
     /// </summary>
     public Dictionary<string, string> BuildTimeVariables { get; set; } = new();

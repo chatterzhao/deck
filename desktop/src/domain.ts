@@ -18,6 +18,7 @@ export type Resource = {
   buildStatus?: string | null;
   createdAt?: string | null;
   lastStarted?: string | null;
+  engine?: string | null;
   files: ResourceFile[];
   tags: string[];
 };

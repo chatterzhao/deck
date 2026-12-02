@@ -295,6 +295,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
                 $"CREATED_BY={metadata.CreatedBy}",
                 $"SOURCE_CONFIG={metadata.SourceConfig}",
                 $"PROJECT_ROOT={metadata.ProjectRoot ?? ""}",
+                $"ENGINE={metadata.Engine ?? ""}",
                 $"BUILD_STATUS={metadata.BuildStatus}",
                 $"LAST_STARTED={metadata.LastStarted?.ToString("yyyy-MM-ddTHH:mm:ssZ") ?? ""}"
             };

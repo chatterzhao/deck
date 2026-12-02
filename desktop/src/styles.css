@@ -562,3 +562,11 @@ button.mini.primary { background: var(--node-custom-border); color: #fff; border
 .settings-version { display: flex; justify-content: space-between; font-size: 13px; }
 .update-result { border: 0.5px solid var(--accent); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
 .update-result a { color: var(--accent); }
+
+/* 项目列表（只读） */
+.project-list-view { display: flex; flex-direction: column; gap: 14px; }
+.project-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.project-card { display: flex; flex-direction: column; gap: 10px; }
+.project-card h2 { margin: 0; font-size: 15px; }
+.project-configs { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge-readonly { font-size: 11px; padding: 2px 8px; border-radius: 5px; color: var(--muted); border: 0.5px solid var(--border); }

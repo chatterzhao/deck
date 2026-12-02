@@ -67,7 +67,7 @@ export default function ContainerListView(props: Props) {
                       <span className={`status-dot ${running ? "" : "bad"}`} />
                       <div className="container-row-name">
                         <strong>{image.containerName ?? image.name}</strong>
-                        <small>{t("containers.image")}: {image.name}</small>
+                        <small>{t("containers.image")}: {image.name} · {t("containers.engine")}: {image.engine ?? "auto"}</small>
                       </div>
                       <span className={running ? "badge-running" : "badge-stopped"}>
                         {image.buildStatus ? t(image.buildStatus.toLowerCase() === "running" ? "running" : "stopped") : t("unknown")}
@@ -78,6 +78,7 @@ export default function ContainerListView(props: Props) {
                       <button className="small" disabled={busy || !running} onClick={() => onStop(image.name)}>{t("stop")}</button>
                       <button className="small" disabled={busy} onClick={() => onRestart(image.name)}>{t("restart")}</button>
                       <button className="small" disabled={busy} onClick={() => onLogs(image.name)}>{t("logs")}</button>
+                      <button className="small" disabled={busy} onClick={() => onFocus(image.name)}>{t("containers.viewConfig")}</button>
                     </div>
                   </article>
                 );

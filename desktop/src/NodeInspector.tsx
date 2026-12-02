@@ -24,6 +24,9 @@ type Props = {
   file: FileView | null;
   fileDirty: boolean;
   busy: boolean;
+  engines: string[];
+  engine: string;
+  onEngine: (value: string) => void;
   commitMessage: string;
   changes: string[];
   onClose: () => void;
@@ -47,7 +50,7 @@ type Props = {
 
 /** 画布节点的统一详情面板：一个节点 = 一个聚焦的工作区，不再有多个视图来回切换。 */
 export default function NodeInspector(props: Props) {
-  const { target, file, fileDirty, busy, lang } = props;
+  const { target, file, fileDirty, busy, lang, engines, engine, onEngine } = props;
   const t = (key: string) => translate(lang, key);
   const [deriveName, setDeriveName] = useState(target.kind === "template" ? target.template.name : "");
   const [templateMessage, setTemplateMessage] = useState("");
@@ -77,6 +80,7 @@ export default function NodeInspector(props: Props) {
         {target.kind === "custom" && (
           <CustomDetail
             custom={target.custom} lineage={target.lineage} busy={busy} lang={lang}
+            engines={engines} engine={engine} onEngine={onEngine}
             file={file} fileDirty={fileDirty}
             onSelectFile={props.onSelectFile} onFileChange={props.onFileChange}
             onSaveFile={props.onSaveFile} onBuild={props.onBuild}
@@ -152,8 +156,9 @@ function TemplateDetail({ template, busy, lang, deriveName, onDeriveName, onDeri
   );
 }
 
-function CustomDetail({ custom, lineage, busy, lang, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush }: {
+function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush }: {
   custom: Resource; lineage: CustomLineage | null; busy: boolean; lang: Lang;
+  engines: string[]; engine: string; onEngine: (value: string) => void;
   file: FileView | null; fileDirty: boolean;
   onSelectFile: (name: string) => void; onFileChange: (v: string) => void; onSaveFile: () => void;
   onBuild: (name: string) => void; onDelete: (name: string) => void;
@@ -173,6 +178,10 @@ function CustomDetail({ custom, lineage, busy, lang, file, fileDirty, onSelectFi
         <FileEditor value={file.content} dirty={fileDirty} readOnly={false}
           onChange={onFileChange} onSave={onSaveFile} />
       )}
+      <p className="detail-title">{t("build.engine")}</p>
+      <select value={engine} onChange={(e) => onEngine(e.target.value)}>
+        {engines.map((item) => <option key={item} value={item}>{item}</option>)}
+      </select>
       <div className="inspect-row gap">
         <button className="primary small" disabled={busy} onClick={() => onBuild(custom.name)}>构建并启动 →</button>
         <button className="danger small" disabled={busy} onClick={() => onDelete(custom.name)}>删除</button>
@@ -200,16 +209,18 @@ function ImageDetail({ image, drift, busy, lang, file, onSelectFile, onRebuild }
   const drifted = drift?.hasDrift || Boolean(drift?.error);
   return (
     <>
+      <div className="inspect-badge badge-readonly">{t("image.readonlyTitle")}</div>
       {drifted ? (
         <div className="inspect-badge badge-modified">配置已变更 · 当前容器仍是旧配置</div>
       ) : (
         <div className="inspect-badge badge-same">与来源 Custom 一致</div>
       )}
-      <p className="muted">images 是构建时快照，不可编辑。要改变容器配置，请回 Custom 修改后重新构建。</p>
+      <p className="muted">{t("image.readonlyDesc")}</p>
       <dl className="inspect-facts">
         <div><dt>来源</dt><dd>{image.sourceConfig?.split(/[\\/]/).pop() ?? "未知"}</dd></div>
         <div><dt>构建时间</dt><dd>{image.createdAt ?? "未知"}</dd></div>
         <div><dt>状态</dt><dd>{image.buildStatus ?? "未知"}</dd></div>
+        <div><dt>{t("containers.engine")}</dt><dd>{image.engine ?? "auto"}</dd></div>
       </dl>
       <p className="detail-title">快照文件（只读）</p>
       <FileList files={image.files} selected={file?.name ?? null} onSelect={onSelectFile} />

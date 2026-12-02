@@ -27,6 +27,7 @@ type CanvasNodeData = {
   onStart?: () => void;
   onStop?: () => void;
   lang: Lang;
+  focused?: boolean;
 };
 
 type CanvasProps = {
@@ -48,6 +49,9 @@ type CanvasProps = {
   onStart: (image: string) => void;
   onStop: (image: string) => void;
   onInspect: (target: InspectTarget) => void;
+  focusNode: string | null;
+  engines: string[];
+  onBuildWithEngine: (custom: string, engine: string) => void;
 };
 
 function KindNode({ data, selected }: NodeProps) {
@@ -55,7 +59,7 @@ function KindNode({ data, selected }: NodeProps) {
   const t = (key: string) => translate(node.lang, key);
   const badgeClass = node.badgeKind ? `canvas-badge badge-${node.badgeKind}` : "";
   return (
-    <div className={`canvas-node node-${node.kind} ${selected ? "selected" : ""}`} onClick={() => node.onInspect?.()}>
+    <div className={`canvas-node node-${node.kind} ${selected || (node as CanvasNodeData & { focused?: boolean }).focused ? "selected" : ""}`} onClick={() => node.onInspect?.()}>
       {node.kind !== "repo" && <Handle type="target" position={Position.Left} className="canvas-handle" />}
       <div className="canvas-node-head">
         <span className="canvas-node-kind">{t(`node.${node.kind}`)}</span>
@@ -100,7 +104,7 @@ export default function CanvasView(props: CanvasProps) {
   const {
     repos, activeRepo, templates, snapshot, lineage, drift, busy, lang,
     onSelectRepo, onAddRepo, onChangeRepo, onRefreshRepos, onUseTemplate, onCustomInit,
-    onBuild, onStart, onStop, onInspect,
+    onBuild, onStart, onStop, onInspect, focusNode, engines, onBuildWithEngine,
   } = props;
   const t = (key: string) => translate(lang, key);
 
@@ -166,7 +170,7 @@ export default function CanvasView(props: CanvasProps) {
           badge: badge.text, badgeKind: badge.kind, path: custom.path,
           onPlus: busy ? undefined : () => onBuild(custom.name),
           onInspect: () => onInspect({ kind: "custom", custom, lineage: item }),
-          lang,
+          lang, focused: focusNode === `custom:${custom.name}`,
         } as CanvasNodeData,
       });
       const sourceName = item?.source?.template;
@@ -189,10 +193,10 @@ export default function CanvasView(props: CanvasProps) {
         data: {
           kind: "image", label: image.name,
           subtitle: `${t("containers.image")}: ${image.sourceConfig?.split(/[\\/]/).pop() ?? "?"}`,
-          badge: drifted ? t("detail.modified") : t("detail.same"),
-          badgeKind: drifted ? "modified" : "same", path: image.path,
+          badge: t("image.readonlyTitle"),
+          badgeKind: "readonly", path: image.path,
           onInspect: () => onInspect({ kind: "image", image, drift: d }),
-          lang,
+          lang, focused: focusNode === `image:${image.name}`,
         } as CanvasNodeData,
       });
       const customName = image.sourceConfig?.split(/[\\/]/).pop();
@@ -209,7 +213,7 @@ export default function CanvasView(props: CanvasProps) {
         id: containerId, type: "kindNode", position: { x: COL.container, y: ROW + index * 170 },
         data: {
           kind: "container", label: image.containerName ?? image.name,
-          subtitle: `${t("containers.image")}: ${image.name}`,
+          subtitle: `${t("containers.engine")}: ${image.engine ?? "auto"} · ${t("containers.image")}: ${image.name}`,
           badge: image.buildStatus === "Running" ? t("running") : t("stopped"),
           badgeKind: image.buildStatus === "Running" ? "same" : "independent",
           onInspect: () => onInspect({ kind: "container", image }),
@@ -236,7 +240,7 @@ export default function CanvasView(props: CanvasProps) {
 
     return { nodes, edges };
   }, [repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onChangeRepo,
-      onUseTemplate, onBuild, onStart, onStop, onInspect, onCustomInit, t]);
+      onUseTemplate, onBuild, onStart, onStop, onInspect, onCustomInit, focusNode, engines, onBuildWithEngine, t]);
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
   useEffect(() => {

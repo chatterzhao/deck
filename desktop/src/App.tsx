@@ -4,14 +4,14 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import TerminalPanel from "./TerminalPanel";
 import ContainerListView from "./ContainerListView";
 import SettingsView from "./SettingsView";
+import ProjectListView from "./ProjectListView";
 import { translate, type Lang } from "./i18n";
 import { buildCandidates, classifyRepoError, isChinaUnfriendly, parseRepoSlug } from "./repoUrl";
-import type { UpdateChannel } from "./updater";
 import {
   buildLifecycleArgs, buildStartArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
   buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs,
-  buildTemplateUseArgs, buildCustomLineageArgs,
+  buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs,
 } from "./commands";
 import { OFFICIAL_TEMPLATE_REPOSITORY, type Snapshot } from "./domain";
 import CanvasView from "./CanvasView";
@@ -22,7 +22,7 @@ import { parseDrift, parseRepoList, parseRepoTemplates, type Repo, type RepoTemp
 type DeckInfo = { path: string; version: string };
 type Settings = {
   cliPath?: string | null; engine?: string | null; projects?: string[]; activeProject?: string | null;
-  lang?: Lang; theme?: "dark" | "light"; autoDownload?: boolean; updateChannel?: UpdateChannel; marketingSource?: string;
+  lang?: Lang; theme?: "dark" | "light"; autoDownload?: boolean;
 };
 type OutputLine = { id: string; stream: "stdout" | "stderr" | "system"; text: string };
 type OperationMessage =
@@ -52,16 +52,16 @@ export default function App() {
   const [drift, setDrift] = useState<ProjectDrift | null>(null);
   const [lineage, setLineage] = useState<LineageReport | null>(null);
   const [inspect, setInspect] = useState<InspectTarget | null>(null);
+  const [focusNode, setFocusNode] = useState<string | null>(null);
+  const [buildEngine, setBuildEngine] = useState("auto");
   const [file, setFile] = useState<{ name: string; content: string; editable: boolean } | null>(null);
   const [fileDirty, setFileDirty] = useState(false);
   const [commitMessage, setCommitMessage] = useState("");
   const [changes, setChanges] = useState<string[]>([]);
-  const [view, setView] = useState<"canvas" | "containers" | "settings">("canvas");
+  const [view, setView] = useState<"canvas" | "containers" | "projects" | "settings">("canvas");
   const [lang, setLang] = useState<Lang>("zh-CN");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [autoDownload, setAutoDownload] = useState(false);
-  const [updateChannel, setUpdateChannel] = useState<UpdateChannel>("gitee");
-  const [marketingSource] = useState<string | undefined>(undefined);
   const [changeRepoOpen, setChangeRepoOpen] = useState(false);
   const [changeRepoInput, setChangeRepoInput] = useState("");
   const [changeRepoLog, setChangeRepoLog] = useState<string[]>([]);
@@ -98,7 +98,6 @@ export default function App() {
       if (s.lang) setLang(s.lang);
       if (s.theme) setTheme(s.theme);
       if (typeof s.autoDownload === "boolean") setAutoDownload(s.autoDownload);
-      if (s.updateChannel) setUpdateChannel(s.updateChannel);
       const ok = await loadDeck(s.cliPath ?? undefined);
       if (ok && s.activeProject) await loadProject(s.activeProject);
     });
@@ -119,7 +118,6 @@ export default function App() {
       lang: patch.lang ?? lang,
       theme: patch.theme ?? theme,
       autoDownload: patch.autoDownload ?? autoDownload,
-      updateChannel: patch.updateChannel ?? updateChannel,
     };
     await invoke("save_settings", { settings });
   };
@@ -193,9 +191,17 @@ export default function App() {
       setFile(null);
 
       if (info.hasDeck) {
-        await loadProjectData(await invoke<Snapshot>("scan_project", { root: path }));
+        const snapshot = await invoke<Snapshot>("scan_project", { root: path });
+        await loadProjectData(snapshot);
         setNotice(null);
         await rememberProject(path);
+        // 模板为空时自动从官方仓库同步，避免用户打开空白画布无从下手。
+        if (snapshot.templates.length === 0) {
+          setNotice(t("sync.hint"));
+          void callJson(buildTemplatesUpdateArgs())
+            .then(() => refreshAfterSync(path))
+            .catch((e) => setNotice(`${t("sync.done")}（${String(e)}）`));
+        }
         const id = crypto.randomUUID();
         setTabs([{ id, label: "Shell", cwd: path, command: null }]);
         setActiveTabId(id);
@@ -232,6 +238,12 @@ export default function App() {
     } catch (e) { setError(String(e)); }
   };
 
+  const refreshAfterSync = async (path: string) => {
+    await loadProjectData(await invoke<Snapshot>("scan_project", { root: path }));
+    await loadRepos();
+    setNotice(t("sync.done"));
+  };
+
   const refresh = async () => {
     if (!project) return;
     await loadProjectData(await invoke<Snapshot>("scan_project", { root: project.root }));
@@ -246,7 +258,15 @@ export default function App() {
     const channel = new Channel<OperationMessage>((message) => {
       if (message.kind === "exit") {
         exited = true;
-        setLines((current) => [...current, { id: message.operationId, stream: "system", text: `exit ${message.code}` }]);
+        setLines((current) => {
+          const output = current.filter((line) => line.id === message.operationId).map((line) => line.text).join(" ");
+          if (message.code !== 0 && /不可用|not available|not found|engine/i.test(output)) {
+            const match = output.match(/'(podman|docker|kiri)'/i);
+            const missing = match?.[1] ?? buildEngine;
+            setNotice(`${t("build.engineMissing")}: ${missing}。${t("build.installEngine")}: deck install ${missing}`);
+          }
+          return [...current, { id: message.operationId, stream: "system", text: `exit ${message.code}` }];
+        });
         operationRef.current = null;
         setBusy(false);
         void refresh();
@@ -317,8 +337,18 @@ export default function App() {
     void run(buildTemplateUseArgs(customName, inspect.template.name));
   };
 
-  const build = (customName: string) => { void run(buildStartArgs("custom", customName, engine)); };
-  const start = (imageName: string) => { void run(buildStartArgs("image", imageName, engine)); };
+  const build = (customName: string, chosenEngine?: string) => {
+    const selected = chosenEngine ?? buildEngine;
+    setBuildEngine(selected);
+    void run(buildStartArgs("custom", customName, selected));
+  };
+  const start = (imageName: string, chosenEngine?: string) => {
+    const selected = chosenEngine ?? engineOf(imageName) ?? buildEngine;
+    setBuildEngine(selected);
+    void run(buildStartArgs("image", imageName, selected));
+  };
+  const engineOf = (imageName: string): string | undefined =>
+    project?.images.find((item) => item.name === imageName)?.engine ?? undefined;
 
   const commitTemplate = (id: string, template: string, message: string, push: boolean) => {
     void callJson(buildRepoCommitArgs(id, template, message, push))
@@ -368,6 +398,35 @@ export default function App() {
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs.at(-1);
   const t = (key: string) => translate(lang, key);
 
+  const openCanvasNode = (nodeId: string, path?: string) => {
+    if (path && path !== project?.root) {
+      void loadProject(path).then(() => {
+        setView("canvas");
+        setFocusNode(nodeId);
+      });
+      return;
+    }
+    setView("canvas");
+    setFocusNode(nodeId);
+    const target = inspectFromNodeId(nodeId);
+    if (target) setInspect(target);
+  };
+
+  const inspectFromNodeId = (nodeId: string): InspectTarget | null => {
+    if (!project) return null;
+    if (nodeId.startsWith("image:")) {
+      const name = nodeId.slice(6);
+      const image = project.images.find((item) => item.name === name);
+      return image ? { kind: "image", image, drift: null } : null;
+    }
+    if (nodeId.startsWith("custom:")) {
+      const name = nodeId.slice(7);
+      const custom = project.custom.find((item) => item.name === name);
+      return custom ? { kind: "custom", custom, lineage: null } : null;
+    }
+    return null;
+  };
+
   const stop = (imageName: string) => { void run(buildLifecycleArgs("stop", imageName, engine)); };
   const restart = (imageName: string) => { void run(buildLifecycleArgs("restart", imageName, engine)); };
 
@@ -416,18 +475,11 @@ export default function App() {
             onClick={() => { setView("canvas"); setInspect(null); setFile(null); }}>{t("nav.canvas")}</button>
           <button className={`nav-item ${view === "containers" ? "active" : ""}`}
             onClick={() => setView("containers")}>{t("nav.containers")}</button>
+          <button className={`nav-item ${view === "projects" ? "active" : ""}`}
+            onClick={() => setView("projects")}>{t("nav.projects")}</button>
           <button className="nav-item" onClick={() => setTerminalOpen(true)}>{t("nav.terminal")}</button>
           <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>{t("nav.diagnose")}</button>
         </nav>
-        <div className="project-list">
-          <p className="eyebrow">{t("projects")}</p>
-          {projectPaths.map((path) => (
-            <button key={path} className={project?.root === path ? "project-item active" : "project-item"}
-              title={path} onClick={() => void loadProject(path)}>
-              {path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}
-            </button>
-          ))}
-        </div>
         <div className="sidebar-bottom">
           <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "Deck CLI"}</div>
           <button className={`nav-item ${view === "settings" ? "active" : ""}`}
@@ -474,6 +526,9 @@ export default function App() {
             onStart={start}
             onStop={stop}
             onInspect={(target) => { setInspect(target); setFile(null); setFileDirty(false); }}
+            focusNode={focusNode}
+            engines={["auto", "podman", "docker", "kiri"]}
+            onBuildWithEngine={(custom, eng) => build(custom, eng)}
           />
         )}
 
@@ -481,22 +536,26 @@ export default function App() {
           <ContainerListView
             snapshot={project} busy={busy} lang={lang}
             onStart={start} onStop={stop} onRestart={restart} onLogs={(name) => void run(buildLifecycleArgs("logs", name, engine))}
-            onFocus={(imageName) => { setView("canvas"); setInspect(null); setNotice(`${t("containers.image")}: ${imageName}`); }}
+            onFocus={(imageName) => openCanvasNode(`image:${imageName}`)}
+          />
+        )}
+
+        {view === "projects" && (
+          <ProjectListView
+            paths={projectPaths} activePath={project?.root ?? null} lang={lang} busy={busy}
+            onOpenProject={(path) => void loadProject(path)}
+            onOpenConfig={(path, custom) => openCanvasNode(`custom:${custom}`, path)}
           />
         )}
 
         {view === "settings" && (
           <SettingsView
             lang={lang} theme={theme} version={deck?.version ?? "1.0.0"}
-            engine={engine} cliPath={cliPath} autoDownload={autoDownload}
-            updateChannel={updateChannel} marketingSource={marketingSource}
-            onLang={(value) => { setLang(value); void saveSettings({ lang: value }); }}
-            onTheme={(value) => { setTheme(value); void saveSettings({ theme: value }); }}
-            onEngine={(value) => { setEngine(value); void saveSettings({ engine: value }); }}
-            onCliPath={setCliPath}
+            cliPath={cliPath} autoDownload={autoDownload}
+            onLang={(value: Lang) => { setLang(value); void saveSettings({ lang: value }); }}
+            onTheme={(value: "dark" | "light") => { setTheme(value); void saveSettings({ theme: value }); }}
             onDetectCli={() => void loadDeck(cliPath)}
-            onAutoDownload={(value) => { setAutoDownload(value); void saveSettings({ autoDownload: value }); }}
-            onChannel={(value) => { setUpdateChannel(value); void saveSettings({ updateChannel: value }); }}
+            onAutoDownload={(value: boolean) => { setAutoDownload(value); void saveSettings({ autoDownload: value }); }}
           />
         )}
 
@@ -548,6 +607,7 @@ export default function App() {
         {inspect && view === "canvas" && (
           <NodeInspector
             target={inspect} drift={drift} file={file} fileDirty={fileDirty} busy={busy} lang={lang}
+            engines={["auto", "podman", "docker", "kiri"]} engine={buildEngine} onEngine={setBuildEngine}
             commitMessage={commitMessage} changes={changes}
             onClose={() => { setInspect(null); setFile(null); }}
             onSelectFile={(name) => void openFile(name, inspect.kind === "custom")}

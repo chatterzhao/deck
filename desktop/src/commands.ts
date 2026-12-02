@@ -83,3 +83,8 @@ export function buildCustomLineageArgs(projectRoot: string): string[] {
 export function buildTemplateUseArgs(name: string, template: string): string[] {
   return ["custom", "create", name, template];
 }
+
+/** 同步官方模板（使用项目 config.json 中配置的仓库）。 */
+export function buildTemplatesUpdateArgs(): string[] {
+  return ["templates", "update"];
+}

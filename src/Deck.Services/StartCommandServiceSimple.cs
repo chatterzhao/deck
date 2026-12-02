@@ -1069,6 +1069,7 @@ public class StartCommandServiceSimple : IStartCommandService
         if (string.IsNullOrEmpty(metadata.ProjectRoot))
             metadata.ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory());
         metadata.ContainerName = containerName;
+        metadata.Engine = engine;
         metadata.BuildStatus = BuildStatus.Running;
         metadata.LastStarted = DateTime.UtcNow;
         await _directoryManagementService.SaveImageMetadataAsync(metadata);

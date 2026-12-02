@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { LANGS, translate, type Lang } from "./i18n";
-import { checkUpdate, isAppStoreBuild, type UpdateChannel, type UpdateInfo } from "./updater";
+import { checkUpdate, detectChannel, type UpdateChannel, type UpdateInfo } from "./updater";
 
 type Theme = "dark" | "light";
 
@@ -8,39 +8,30 @@ type Props = {
   lang: Lang;
   theme: Theme;
   version: string;
-  engine: string;
   cliPath: string;
   autoDownload: boolean;
-  updateChannel: UpdateChannel;
-  marketingSource?: string;
   onLang: (value: Lang) => void;
   onTheme: (value: Theme) => void;
-  onEngine: (value: string) => void;
-  onCliPath: (value: string) => void;
   onDetectCli: () => void;
   onAutoDownload: (value: boolean) => void;
-  onChannel: (value: UpdateChannel) => void;
 };
 
 /** 设置页：语言、主题、引擎、CLI、版本与更新检查。 */
 export default function SettingsView(props: Props) {
   const {
-    lang, theme, version, engine, cliPath, autoDownload, updateChannel, marketingSource,
-    onLang, onTheme, onEngine, onCliPath, onDetectCli, onAutoDownload, onChannel,
+    lang, theme, version, cliPath, autoDownload,
+    onLang, onTheme, onDetectCli, onAutoDownload,
   } = props;
+  const detectedChannel = detectChannel();
   const t = (key: string) => translate(lang, key);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<{ info?: UpdateInfo; error?: string } | null>(null);
 
-  const appStore = isAppStoreBuild(marketingSource) || updateChannel === "appstore";
-  useEffect(() => {
-    if (appStore && updateChannel !== "appstore") onChannel("appstore");
-  }, [appStore, updateChannel, onChannel]);
 
   const runCheck = async () => {
     setChecking(true);
     setResult(null);
-    const outcome = await checkUpdate(version, appStore ? "appstore" : updateChannel);
+    const outcome = await checkUpdate(version, detectedChannel);
     setResult(outcome.ok ? { info: outcome.info } : { error: outcome.error });
     setChecking(false);
   };
@@ -71,39 +62,29 @@ export default function SettingsView(props: Props) {
         </section>
 
         <section className="panel settings-section">
-          <h2>{t("settings.engine")} / CLI</h2>
-          <label>{t("settings.engine")}
-            <select value={engine} onChange={(e) => onEngine(e.target.value)}>
-              <option value="podman">Podman</option><option value="docker">Docker</option><option value="kiri">Kiri</option>
-            </select>
-          </label>
-          <label>{t("settings.cli")}
-            <input value={cliPath} onChange={(e) => onCliPath(e.target.value)} placeholder="auto" />
+          <h2>Deck Core</h2>
+          <label>{t("settings.cliCore")}
+            <input value={cliPath} readOnly title={cliPath} />
           </label>
           <button className="small" onClick={onDetectCli}>{t("settings.detect")}</button>
+          <p className="muted">Deck Core 随应用一同安装；容器引擎在每个 images 构建或启动时选择。</p>
         </section>
 
         <section className="panel settings-section">
           <h2>{t("settings.version")} / {t("settings.update")}</h2>
           <div className="settings-version">
-            <span>{t("settings.version")}</span><strong>{version.trim().startsWith("v") ? version.trim() : `v${version.trim()}`}</strong>
+            <span>{t("settings.version")}</span><strong>{version.trim()}</strong>
           </div>
           <label className="settings-check">
             <input type="checkbox" checked={autoDownload} onChange={(e) => onAutoDownload(e.target.checked)} />
             {t("settings.autoDownload")}
           </label>
-          <label>{t("settings.update")}
-            <select value={updateChannel} onChange={(e) => onChannel(e.target.value as UpdateChannel)} disabled={appStore}>
-              <option value="gitee">Gitee（国内优先）</option>
-              <option value="github">GitHub</option>
-              <option value="appstore">App Store</option>
-            </select>
-          </label>
-          <button className="primary small" disabled={checking || appStore} onClick={() => void runCheck()}>
+          <div className="settings-version"><span>{t("settings.updateChannel")}</span><strong>{t("settings.channelAuto")} · {detectedChannel}</strong></div>
+          <button className="primary small" disabled={checking || detectedChannel === "appstore"} onClick={() => void runCheck()}>
             {checking ? t("settings.checking") : t("settings.checkUpdate")}
           </button>
           <p className="muted">{t("settings.updateHint")}</p>
-          {appStore && <p className="muted">{t("settings.storeUpdate")}</p>}
+          {detectedChannel === "appstore" && <p className="muted">{t("settings.storeUpdate")}</p>}
           {result?.info && (
             <div className="update-result">
               {result.info.hasUpdate ? (
