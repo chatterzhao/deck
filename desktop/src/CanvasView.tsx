@@ -9,6 +9,8 @@ import { canEditRepo } from "./repository";
 import type { Snapshot } from "./domain";
 import type { LineageReport, CustomLineage } from "./lineage";
 import { lineageBadge } from "./lineage";
+import type { InspectTarget } from "./NodeInspector";
+import type { ProjectDrift } from "./repository";
 
 type NodeKind = "repo" | "template" | "custom" | "image" | "container";
 
@@ -20,7 +22,7 @@ type CanvasNodeData = {
   badgeKind?: "same" | "modified" | "independent" | "readonly" | "editable";
   path?: string;
   onPlus?: () => void;
-  onInspect?: (data: CanvasNodeData) => void;
+  onInspect?: () => void;
 };
 
 type CanvasProps = {
@@ -29,6 +31,7 @@ type CanvasProps = {
   templates: RepoTemplate[];
   snapshot: Snapshot | null;
   lineage: LineageReport | null;
+  drift: ProjectDrift | null;
   busy: boolean;
   onSelectRepo: (id: string) => void;
   onAddRepo: () => void;
@@ -37,14 +40,14 @@ type CanvasProps = {
   onCustomInit: () => void;
   onBuild: (custom: string) => void;
   onStart: (image: string) => void;
-  onInspect: (data: CanvasNodeData) => void;
+  onInspect: (target: InspectTarget) => void;
 };
 
 function KindNode({ data, selected }: NodeProps) {
   const node = data as CanvasNodeData;
   const badgeClass = node.badgeKind ? `canvas-badge badge-${node.badgeKind}` : "";
   return (
-    <div className={`canvas-node node-${node.kind} ${selected ? "selected" : ""}`} onClick={() => node.onInspect?.(node)}>
+    <div className={`canvas-node node-${node.kind} ${selected ? "selected" : ""}`} onClick={() => node.onInspect?.()}>
       {node.kind !== "repo" && <Handle type="target" position={Position.Left} className="canvas-handle" />}
       <div className="canvas-node-head">
         <span className="canvas-node-kind">{kindLabel(node.kind)}</span>
@@ -74,7 +77,7 @@ const nodeTypes: NodeTypes = { kindNode: KindNode };
 /** ComfyUI 式配置血缘画布：节点是资产，箭头是单向动作，可缩放平移。 */
 export default function CanvasView(props: CanvasProps) {
   const {
-    repos, activeRepo, templates, snapshot, lineage, busy,
+    repos, activeRepo, templates, snapshot, lineage, drift, busy,
     onSelectRepo, onAddRepo, onRefreshRepos, onUseTemplate, onCustomInit,
     onBuild, onStart, onInspect,
   } = props;
@@ -84,6 +87,9 @@ export default function CanvasView(props: CanvasProps) {
     for (const item of lineage?.customs ?? []) map.set(item.customName, item);
     return map;
   }, [lineage]);
+
+  const driftFor = (imageName: string) =>
+    drift?.snapshots.find((item) => item.imageName === imageName) ?? null;
 
   const { nodes, edges } = useMemo(() => {
     const nodes: Node[] = [];
@@ -99,7 +105,7 @@ export default function CanvasView(props: CanvasProps) {
           kind: "repo", label: repo.id.slice(0, 22), subtitle: repo.repository,
           badge: repo.official ? "官方·只读" : "自有·可编辑",
           badgeKind: repo.official ? "readonly" : "editable", path: repo.path,
-          onInspect: () => onSelectRepo(repo.id),
+          onInspect: () => onInspect({ kind: "repo", repo }),
         } as CanvasNodeData,
       });
     });
@@ -113,7 +119,7 @@ export default function CanvasView(props: CanvasProps) {
           subtitle: `${template.files.length} 个文件${template.tags.length ? ` · ${template.tags.join(",")}` : ""}`,
           badge: activeRepo?.official ? "只读" : undefined, badgeKind: "readonly",
           onPlus: busy ? undefined : () => onUseTemplate(template.name),
-          onInspect: () => onInspect({ kind: "template", label: template.name, subtitle: `${template.files.length} 个文件`, path: template.path } as CanvasNodeData),
+          onInspect: () => onInspect({ kind: "template", template }),
         } as CanvasNodeData,
       });
       if (activeRepo) edges.push({
@@ -135,7 +141,7 @@ export default function CanvasView(props: CanvasProps) {
           subtitle: `项目 ${snapshot?.root.split(/[\\/]/).pop() ?? ""}`,
           badge: badge.text, badgeKind: badge.kind, path: custom.path,
           onPlus: busy ? undefined : () => onBuild(custom.name),
-          onInspect: () => onInspect({ kind: "custom", label: custom.name, subtitle: custom.path, path: custom.path } as CanvasNodeData),
+          onInspect: () => onInspect({ kind: "custom", custom, lineage: lineageMap.get(custom.name) ?? null }),
         } as CanvasNodeData,
       });
       const sourceName = item?.source?.template;
@@ -157,7 +163,7 @@ export default function CanvasView(props: CanvasProps) {
           kind: "image", label: image.name,
           subtitle: image.sourceConfig?.split(/[\\/]/).pop() ?? "来源未知",
           badge: "只读快照", badgeKind: "readonly", path: image.path,
-          onInspect: () => onInspect({ kind: "image", label: image.name, subtitle: image.path, path: image.path } as CanvasNodeData),
+          onInspect: () => onInspect({ kind: "image", image, drift: driftFor(image.name) }),
         } as CanvasNodeData,
       });
       const customName = image.sourceConfig?.split(/[\\/]/).pop();
@@ -176,6 +182,7 @@ export default function CanvasView(props: CanvasProps) {
           subtitle: image.buildStatus ?? "状态未知",
           badge: image.buildStatus === "Running" ? "运行中" : "未运行",
           badgeKind: image.buildStatus === "Running" ? "same" : "independent",
+          onInspect: () => onInspect({ kind: "container", image }),
           onPlus: busy ? undefined : () => onStart(image.name),
         } as CanvasNodeData,
       });
@@ -196,7 +203,7 @@ export default function CanvasView(props: CanvasProps) {
     });
 
     return { nodes, edges };
-  }, [repos, activeRepo, templates, snapshot, lineageMap, busy, onUseTemplate, onBuild, onStart, onInspect, onSelectRepo, onAddRepo, onCustomInit]);
+  }, [repos, activeRepo, templates, snapshot, lineageMap, drift, busy, onUseTemplate, onBuild, onStart, onInspect, onSelectRepo, onAddRepo, onCustomInit]);
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
   useEffect(() => {
