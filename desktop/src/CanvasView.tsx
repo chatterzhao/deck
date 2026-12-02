@@ -47,6 +47,7 @@ type CanvasProps = {
   lang: Lang;
   onSelectRepo: (id: string) => void;
   onAddRepo: () => void;
+  onAddProject: () => void;
   onChangeRepo: () => void;
   onRefreshRepos: () => void;
   onUseTemplate: (template: string) => void;
@@ -141,7 +142,7 @@ function savePosition(projectRoot: string | null, id: string, position: { x: num
 export default function CanvasView(props: CanvasProps) {
   const {
     repos, activeRepo, templates, snapshot, projectRoot, lineage, drift, busy, lang,
-    onSelectRepo, onAddRepo, onChangeRepo, onRefreshRepos, onUseTemplate, onCustomInit,
+    onSelectRepo, onAddRepo, onAddProject, onChangeRepo, onRefreshRepos, onUseTemplate, onCustomInit,
     onBuild, onStart, onStop, onDeleteContainer, onInspect, focusNode, engines, onBuildWithEngine,
   } = props;
   const t = (key: string) => translate(lang, key);
@@ -181,7 +182,7 @@ export default function CanvasView(props: CanvasProps) {
         id, type: "kindNode", position: { x: COL.template, y: ROW + index * 170 },
         data: {
           kind: "template", label: template.name,
-          subtitle: `${template.files.length} ${lang === "en" ? "files" : "个文件"}`,
+          subtitle: `${template.managed === false ? t("template.local") : t("template.managed")} · ${template.files.length} ${lang === "en" ? "files" : "个文件"}`,
           badge: activeRepo?.official ? t("detail.official") : undefined, badgeKind: "readonly",
           onPlus: busy ? undefined : () => onUseTemplate(template.name),
           onInspect: () => onInspect({ kind: "template", template }),
@@ -288,7 +289,7 @@ export default function CanvasView(props: CanvasProps) {
     }
     return { nodes, edges };
   }, [projectRoot, repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onChangeRepo,
-      onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, focusNode, engines, onBuildWithEngine, t]);
+      onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, onAddProject, focusNode, engines, onBuildWithEngine, t]);
 
   const flowRef = useRef<ReactFlowInstance<Node, Edge> | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -322,6 +323,7 @@ export default function CanvasView(props: CanvasProps) {
         <div className="canvas-actions">
           <button className="small" disabled={busy} onClick={onRefreshRepos}>{t("canvas.refreshRepos")}</button>
           <button className="small" onClick={onAddRepo}>＋ {t("addRepo")}</button>
+          <button className="small" onClick={onAddProject}>{t("canvas.addProject")}</button>
         </div>
       </div>
       <div className="canvas-legend">

@@ -11,7 +11,7 @@ import {
   buildLifecycleArgs, buildStartArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
   buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildImagesImportArgs,
-  buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs,
+  buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs, buildTemplatesAdoptArgs,
 } from "./commands";
 import { OFFICIAL_TEMPLATE_REPOSITORY, type Snapshot } from "./domain";
 import CanvasView from "./CanvasView";
@@ -356,6 +356,14 @@ export default function App() {
     void run(buildTemplateUseArgs(customName, inspect.template.name));
   };
 
+  const adoptProject = async () => {
+    if (!project) { setNotice("请先打开一个项目。"); return; }
+    const name = window.prompt(t("canvas.addProjectDesc"), project.root.split(/[\\/]/).filter(Boolean).at(-1) ?? "adopted");
+    if (!name?.trim()) return;
+    void run(buildTemplatesAdoptArgs(name.trim(), project.root))
+      .then(() => { setNotice(t("canvas.adoptDone")); void refresh(); });
+  };
+
   const importRoot = () => {
     const name = window.prompt(t("image.importRootHint"), "imported-app");
     if (name?.trim()) void run(buildImagesImportArgs(name.trim(), buildEngine === "auto" ? "auto" : buildEngine));
@@ -551,7 +559,10 @@ export default function App() {
           <CanvasView
             repos={repos}
             activeRepo={repos.find((item) => item.id === activeRepoId) ?? null}
-            templates={repoTemplates}
+            templates={Array.from(new Map([
+              ...repoTemplates.map((item) => [item.name, item] as const),
+              ...(project?.templates ?? []).map((item) => [item.name, item] as const),
+            ]).values())}
             snapshot={project}
             projectRoot={project?.root ?? null}
             lineage={lineage}
@@ -560,6 +571,7 @@ export default function App() {
             lang={lang}
             onSelectRepo={setActiveRepoId}
             onAddRepo={() => setShowAddRepo(true)}
+            onAddProject={() => void adoptProject()}
             onChangeRepo={() => { setChangeRepoInput(""); setChangeRepoLog([]); setChangeRepoOpen(true); }}
             onRefreshRepos={() => void loadRepos()}
             onUseTemplate={(template) => {

@@ -116,3 +116,8 @@ export function buildImagesCreateArgs(customName: string, engine: string): strin
 export function buildImagesImportArgs(name: string, engine: string): string[] {
   return ["images", "import", name, "--from", ".", "--engine", engine];
 }
+
+/** 把项目根目录已有容器配置接管为项目模板（template 层）。 */
+export function buildTemplatesAdoptArgs(name: string, from: string): string[] {
+  return ["templates", "adopt", name, "--from", from];
+}

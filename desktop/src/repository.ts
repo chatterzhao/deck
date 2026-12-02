@@ -24,6 +24,7 @@ export type RepoTemplate = {
   path: string;
   files: TemplateFile[];
   tags: string[];
+  managed?: boolean | null;
 };
 
 export type RepoStatus = {

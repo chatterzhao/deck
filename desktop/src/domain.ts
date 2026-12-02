@@ -21,6 +21,7 @@ export type Resource = {
   engine?: string | null;
   files: ResourceFile[];
   tags: string[];
+  managed?: boolean | null;
 };
 
 /** 模板仓库是 Deck 的核心：配置来自 git 仓库，而不是锁死在某个项目或工具里。 */

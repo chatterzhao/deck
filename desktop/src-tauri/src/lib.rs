@@ -46,6 +46,8 @@ struct ResourceInfo {
     kind: String,
     complete: bool,
     tags: Vec<String>,
+    /// 模板是否有仓库管理（deck-template.json 的 managed 字段）；非模板为 None
+    managed: Option<bool>,
     container_name: Option<String>,
     /// images 的上游配置名（来自 .deck-metadata.sourceConfig）
     source_config: Option<String>,
@@ -164,6 +166,8 @@ struct ProjectRootInfo {
     has_vcs: bool,
     vcs_root: Option<String>,
     has_deck: bool,
+    /// 根目录是否已有可被 Deck 接管的容器配置（Dockerfile + 任一常见 compose 文件名）。
+    root_container_config: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -450,10 +454,15 @@ fn inspect_project_root(path: String) -> Result<ProjectRootInfo, String> {
         .iter()
         .any(|marker| start.join(marker).exists());
 
+    let compose_files = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+    let root_container_config = start.join("Dockerfile").is_file()
+        && compose_files.iter().any(|name| start.join(name).is_file());
+
     Ok(ProjectRootInfo {
         has_vcs,
         vcs_root,
         has_deck: start.join(".deck").is_dir(),
+        root_container_config,
     })
 }
 
@@ -481,6 +490,7 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
             kind: kind.to_string(),
             complete,
             tags: read_template_tags(&path),
+            managed: read_template_managed(&path),
             container_name: metadata.as_ref().and_then(|item| item.container_name.clone()),
             source_config: metadata.as_ref().and_then(|item| item.source_config.clone()),
             build_status: metadata.as_ref().and_then(ImageMetadata::build_status_label),
@@ -499,6 +509,15 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
 struct TemplateMeta {
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    managed: bool,
+}
+
+/// 模板是否有仓库管理：读 deck-template.json 的 managed；不存在视为未管理。
+fn read_template_managed(directory: &Path) -> Option<bool> {
+    let meta = fs::read_to_string(directory.join("deck-template.json")).ok()
+        .and_then(|text| serde_json::from_str::<TemplateMeta>(&text).ok())?;
+    Some(meta.managed)
 }
 
 /// 只读 ~/.ssh/config 中的 Host / HostName 映射，供仓库地址智能选择。
