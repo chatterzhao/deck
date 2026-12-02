@@ -637,6 +637,60 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
 static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
 {
     var imagesCommand = new Command("images", "镜像管理命令");
+
+    // images create 子命令：只从 Custom 生成锁定快照，不构建、不启动。
+    // 桌面画布由此实现「先生成快照，再决定何时构建启动」的分步流程。
+    var imagesCreateNameArg = new Argument<string>("custom-name") { Description = "Custom 配置名称" };
+    var imagesCreateEngineOption = new Option<string?>("--engine", "记录到快照的容器引擎") { Arity = ArgumentArity.ZeroOrOne };
+    var imagesCreateJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var createImageCommand = new Command("create", "从 Custom 生成 images 配置快照（不构建不启动）")
+    {
+        imagesCreateNameArg, imagesCreateEngineOption, imagesCreateJsonOption
+    };
+    createImageCommand.SetHandler(async (string customName, string? engine, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var customDir = directory.GetCustomConfigPath(customName);
+        if (!Directory.Exists(customDir))
+        {
+            display.ShowError($"Custom 配置不存在: {customDir}");
+            Environment.Exit(1);
+            return;
+        }
+        var imageName = directory.GenerateImageName(customName);
+        var imageDir = directory.GetImageDirectory(imageName);
+        if (Directory.Exists(imageDir))
+        {
+            display.ShowInfo($"images 快照已存在: {imageName}（复用，不覆盖）");
+            var existing = await directory.GetImageMetadataAsync(imageName);
+            if (json && existing != null)
+                PrintJson(existing, DeckJsonSerializerContext.Default.ImageMetadata);
+            else if (!json)
+                display.ShowInfo($"路径: {imageDir}");
+            return;
+        }
+
+        var createdDir = await directory.CreateImageFromCustomAsync(imageName, customDir);
+        var metadata = await directory.GetImageMetadataAsync(imageName) ?? new ImageMetadata();
+        metadata.ImageName = imageName;
+        metadata.CreatedAt = DateTime.UtcNow;
+        metadata.CreatedBy = "deck";
+        metadata.SourceConfig = customDir;
+        metadata.ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory());
+        metadata.BuildStatus = BuildStatus.Prepared;
+        if (!string.IsNullOrWhiteSpace(engine)) metadata.Engine = engine.Trim().ToLowerInvariant();
+        await directory.SaveImageMetadataAsync(metadata);
+
+        if (json) PrintJson(metadata, DeckJsonSerializerContext.Default.ImageMetadata);
+        else
+        {
+            display.ShowSuccess($"已生成 images 配置快照: {imageName}");
+            display.ShowInfo($"路径: {createdDir}");
+            display.ShowInfo("💡 使用 'deck start --target image:" + imageName + "' 构建并启动容器");
+        }
+    }, imagesCreateNameArg, imagesCreateEngineOption, imagesCreateJsonOption);
+    imagesCommand.AddCommand(createImageCommand);
     
     // images list 子命令
     var listCommand = new Command("list", "列出已构建镜像");
