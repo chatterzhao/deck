@@ -3,6 +3,7 @@ using System.Text;
 using Deck.Console.Commands;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Core.Serialization;
 using Deck.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -636,7 +637,183 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
 static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
 {
     var imagesCommand = new Command("images", "镜像管理命令");
-    
+
+    // images create 子命令：只从 Custom 生成锁定快照，不构建、不启动。
+    // 桌面画布由此实现「先生成快照，再决定何时构建启动」的分步流程。
+    var imagesCreateNameArg = new Argument<string>("custom-name") { Description = "Custom 配置名称" };
+    var imagesCreateEngineOption = new Option<string?>("--engine", "记录到快照的容器引擎") { Arity = ArgumentArity.ZeroOrOne };
+    var imagesCreateJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var createImageCommand = new Command("create", "从 Custom 生成 images 配置快照（不构建不启动）")
+    {
+        imagesCreateNameArg, imagesCreateEngineOption, imagesCreateJsonOption
+    };
+    createImageCommand.SetHandler(async (string customName, string? engine, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var customDir = directory.GetCustomConfigPath(customName);
+        if (!Directory.Exists(customDir))
+        {
+            display.ShowError($"Custom 配置不存在: {customDir}");
+            Environment.Exit(1);
+            return;
+        }
+        var imageName = directory.GenerateImageName(customName);
+        var imageDir = directory.GetImageDirectory(imageName);
+        if (Directory.Exists(imageDir))
+        {
+            display.ShowInfo($"images 快照已存在: {imageName}（复用，不覆盖）");
+            var existing = await directory.GetImageMetadataAsync(imageName);
+            if (json && existing != null)
+                PrintJson(existing, DeckJsonSerializerContext.Default.ImageMetadata);
+            else if (!json)
+                display.ShowInfo($"路径: {imageDir}");
+            return;
+        }
+
+        var createdDir = await directory.CreateImageFromCustomAsync(imageName, customDir);
+        var metadata = await directory.GetImageMetadataAsync(imageName) ?? new ImageMetadata();
+        metadata.ImageName = imageName;
+        metadata.CreatedAt = DateTime.UtcNow;
+        metadata.CreatedBy = "deck";
+        metadata.SourceConfig = customDir;
+        metadata.ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory());
+        metadata.BuildStatus = BuildStatus.Prepared;
+        if (!string.IsNullOrWhiteSpace(engine)) metadata.Engine = engine.Trim().ToLowerInvariant();
+        await directory.SaveImageMetadataAsync(metadata);
+
+        if (json) PrintJson(metadata, DeckJsonSerializerContext.Default.ImageMetadata);
+        else
+        {
+            display.ShowSuccess($"已生成 images 配置快照: {imageName}");
+            display.ShowInfo($"路径: {createdDir}");
+            display.ShowInfo("💡 使用 'deck start --target image:" + imageName + "' 构建并启动容器");
+        }
+    }, imagesCreateNameArg, imagesCreateEngineOption, imagesCreateJsonOption);
+    imagesCommand.AddCommand(createImageCommand);
+
+    // images import 子命令：把项目根目录已有的 Dockerfile/compose/.env 导入为 images 快照。
+    // 面向「已有容器配置、想直接用 Deck」的用户，无需先从模板派生 Custom。
+    var imagesImportNameArg = new Argument<string>("image-name") { Description = "导入后的快照名称" };
+    var imagesImportFromOption = new Option<string?>(["--from", "-f"], "源目录，缺省为当前项目根目录") { Arity = ArgumentArity.ZeroOrOne };
+    var imagesImportEngineOption = new Option<string?>("--engine", "记录到快照的容器引擎") { Arity = ArgumentArity.ZeroOrOne };
+    var imagesImportJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var importImageCommand = new Command("import", "从已有 Dockerfile/compose 导入 images 快照")
+    {
+        imagesImportNameArg, imagesImportFromOption, imagesImportEngineOption, imagesImportJsonOption
+    };
+    importImageCommand.SetHandler(async (string imageName, string? from, string? engine, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var source = Path.GetFullPath(from ?? Directory.GetCurrentDirectory());
+        var required = new[] { "Dockerfile", "compose.yaml", ".env" };
+        var missing = required.Where(file => !File.Exists(Path.Combine(source, file))).ToList();
+        if (missing.Count > 0)
+        {
+            var message = $"源目录缺少必需文件: {string.Join(", ", missing)}（位于 {source}）";
+            display.ShowError(message);
+            if (json) Console.WriteLine("{\"success\":false,\"error\":" + System.Text.Json.JsonSerializer.Serialize(message) + "}");
+            Environment.Exit(1);
+            return;
+        }
+        var imageDir = directory.GetImageDirectory(imageName);
+        if (Directory.Exists(imageDir))
+        {
+            var message = $"images 快照已存在: {imageName}（未覆盖，请先清理）";
+            display.ShowError(message);
+            if (json) Console.WriteLine("{\"success\":false,\"error\":" + System.Text.Json.JsonSerializer.Serialize(message) + "}");
+            Environment.Exit(1);
+            return;
+        }
+        Directory.CreateDirectory(imageDir);
+        foreach (var file in required)
+            File.Copy(Path.Combine(source, file), Path.Combine(imageDir, file), overwrite: false);
+
+        var metadata = new ImageMetadata
+        {
+            ImageName = imageName,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = "deck",
+            SourceConfig = source,
+            ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory()),
+            BuildStatus = BuildStatus.Prepared,
+            Engine = string.IsNullOrWhiteSpace(engine) ? null : engine.Trim().ToLowerInvariant(),
+        };
+        await directory.SaveImageMetadataAsync(metadata);
+        if (json) PrintJson(metadata, DeckJsonSerializerContext.Default.ImageMetadata);
+        else
+        {
+            display.ShowSuccess($"已导入 images 快照: {imageName}");
+            display.ShowInfo($"来源: {source}");
+            display.ShowInfo($"💡 使用 'deck start --target image:{imageName}' 构建并启动容器");
+        }
+    }, imagesImportNameArg, imagesImportFromOption, imagesImportEngineOption, imagesImportJsonOption);
+    imagesCommand.AddCommand(importImageCommand);
+
+    // images migrate 子命令：把历史 .deck-metadata（旧 JSON / KEY=VALUE）就地升级为规范格式。
+    // 只动元数据文件，不触碰配置快照内容；失败项逐个列出，不静默跳过。
+    var imagesMigrateDryRunOption = new Option<bool>("--dry-run", "仅报告需要迁移的快照，不写文件");
+    var imagesMigrateJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var migrateMetadataCommand = new Command("migrate", "将 images 元数据升级为规范格式")
+    {
+        imagesMigrateDryRunOption, imagesMigrateJsonOption
+    };
+    migrateMetadataCommand.SetHandler(async (bool dryRun, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var imagesRoot = directory.GetImagesRootDirectory();
+        var result = new MetadataMigrationResult { DryRun = dryRun };
+
+        if (Directory.Exists(imagesRoot))
+        {
+            foreach (var imageDir in Directory.EnumerateDirectories(imagesRoot).OrderBy(path => path))
+            {
+                var metadataPath = Path.Combine(imageDir, ".deck-metadata");
+                if (!File.Exists(metadataPath)) continue;
+
+                var text = await File.ReadAllTextAsync(metadataPath);
+                if (!ImageMetadataFile.NeedsMigration(text))
+                {
+                    result.Skipped++;
+                    continue;
+                }
+
+                var metadata = ImageMetadataFile.Deserialize(text);
+                var name = Path.GetFileName(imageDir);
+                if (metadata is null)
+                {
+                    result.Failed++;
+                    result.Names.Add($"{name}:无法解析");
+                    continue;
+                }
+
+                if (!dryRun)
+                    await File.WriteAllTextAsync(metadataPath, ImageMetadataFile.Serialize(metadata));
+
+                result.Migrated++;
+                result.Names.Add(name);
+            }
+        }
+
+        if (json)
+        {
+            PrintJson(result, DeckJsonSerializerContext.Default.MetadataMigrationResult);
+            return;
+        }
+
+        var verb = dryRun ? "将迁移" : "已迁移";
+        if (result.Migrated > 0)
+            display.ShowSuccess($"{verb} {result.Migrated} 个快照: {string.Join(", ", result.Names.Where(n => !n.Contains(':')))}");
+        else
+            display.ShowInfo("没有需要迁移的 images 元数据");
+        display.ShowInfo($"已是规范格式: {result.Skipped}，失败: {result.Failed}");
+        foreach (var failure in result.Names.Where(n => n.Contains(':')))
+            display.ShowError(failure);
+    }, imagesMigrateDryRunOption, imagesMigrateJsonOption);
+    imagesCommand.AddCommand(migrateMetadataCommand);
+
     // images list 子命令
     var listCommand = new Command("list", "列出已构建镜像");
     listCommand.SetHandler(async () =>
@@ -821,7 +998,76 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
         }
     }, customCreateConfigNameArg, customCreateEnvTypeArg);
     customCommand.AddCommand(createCommand);
-    
+
+    // custom init 子命令 - 不依赖模板直接创建配置
+    var customInitNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    var initCommand = new Command("init", "不使用模板，直接创建自定义配置")
+    {
+        customInitNameArg
+    };
+    initCommand.SetHandler(async (string? configName) =>
+    {
+        var logger = services.GetRequiredService<ILoggingService>().GetLogger("Deck.Console.Custom.Init");
+        logger.LogInformation("Custom init command called with config-name: {ConfigName}", configName ?? "interactive-input");
+
+        var consoleDisplay = services.GetRequiredService<IConsoleDisplay>();
+        var interactiveSelection = services.GetRequiredService<IInteractiveSelectionService>();
+        var directoryManagement = services.GetRequiredService<IDirectoryManagementService>();
+        var fileSystem = services.GetRequiredService<IFileSystemService>();
+        var loggingService = services.GetRequiredService<ILoggingService>();
+
+        var command = new CustomCommand(consoleDisplay, interactiveSelection, directoryManagement, fileSystem, loggingService);
+        var success = await command.ExecuteInitAsync(configName);
+
+        if (!success)
+        {
+            Environment.Exit(1);
+        }
+    }, customInitNameArg);
+    customCommand.AddCommand(initCommand);
+
+    // custom lineage 子命令 - 只读展示 custom 与上游的一致性（内容哈希）
+    var lineageJsonOption = new Option<bool>("--json", "以 JSON 输出，供桌面端消费");
+    var lineageProjectOption = new Option<string?>("--project", "项目根目录，缺省为当前目录");
+    var lineageNameArg = new Argument<string?>("config-name") { Description = "配置名称（可选，缺省全部）", Arity = ArgumentArity.ZeroOrOne };
+    var lineageCommand = new Command("lineage", "查看 custom 与上游模板的一致性")
+    {
+        lineageJsonOption, lineageProjectOption, lineageNameArg,
+    };
+    lineageCommand.SetHandler(async (bool json, string? project, string? name) =>
+    {
+        var service = services.GetRequiredService<ICustomLineageService>();
+        var root = Path.GetFullPath(project ?? Directory.GetCurrentDirectory());
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            var status = await service.GetStatusAsync(root, name.Trim(), CancellationToken.None);
+            if (json) PrintJson(status, DeckJsonSerializerContext.Default.CustomLineageStatus);
+            else
+            {
+                var display = services.GetRequiredService<IConsoleDisplay>();
+                display.ShowInfo($"{status.CustomName}: {status.Label}");
+                if (!string.IsNullOrEmpty(status.Source?.Template))
+                    display.ShowInfo($"  来源模板: {status.Source.Template} · 仓库: {status.Source.Repository}");
+            }
+            return;
+        }
+
+        var report = await service.GetReportAsync(root, CancellationToken.None);
+        if (json) PrintJson(report, DeckJsonSerializerContext.Default.CustomLineageReport);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"项目: {report.ProjectRoot} · custom 数: {report.Customs.Count}");
+            foreach (var item in report.Customs)
+            {
+                display.ShowInfo($"  {item.CustomName}: {item.Label}");
+                if (!string.IsNullOrEmpty(item.Source?.Template))
+                    display.ShowInfo($"    来源 {item.Source.Template} · {item.Source.SourceHash[..Math.Min(12, item.Source.SourceHash.Length)]}");
+            }
+        }
+    }, lineageJsonOption, lineageProjectOption, lineageNameArg);
+    customCommand.AddCommand(lineageCommand);
+
     // custom edit 子命令
     var customEditConfigNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
     var customEditOpenOption = new Option<bool>(["--open"], "使用系统默认程序打开配置文件");
@@ -853,6 +1099,54 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
     
     // custom clean 子命令
     var customCleanConfigNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    // custom import：把项目根目录已有的 Dockerfile/compose/.env 导入为可编辑 Custom。
+    // 用于「用户已有容器配置，想用 Deck 管理」的接管流程：根目录配置 → custom → images → 容器。
+    var customImportNameArg = new Argument<string>("config-name") { Description = "导入后的 Custom 名称" };
+    var customImportFromOption = new Option<string?>(["--from", "-f"], "源目录，缺省为当前项目根目录") { Arity = ArgumentArity.ZeroOrOne };
+    var customImportJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var customImportCommand = new Command("import", "从项目根目录已有配置导入为 Custom")
+    {
+        customImportNameArg, customImportFromOption, customImportJsonOption
+    };
+    customImportCommand.SetHandler(async (string configName, string? from, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var lineage = services.GetRequiredService<ICustomLineageService>();
+        var source = Path.GetFullPath(from ?? Directory.GetCurrentDirectory());
+        var required = new[] { ".env", "compose.yaml", "Dockerfile" };
+        var missing = required.Where(file => !File.Exists(Path.Combine(source, file))).ToList();
+        if (missing.Count > 0)
+        {
+            display.ShowError($"源目录缺少必需文件: {string.Join(", ", missing)}（位于 {source}）");
+            if (json) Console.WriteLine("{\"success\":false}");
+            Environment.Exit(1);
+            return;
+        }
+        var customDir = directory.GetCustomConfigPath(configName);
+        if (Directory.Exists(customDir))
+        {
+            display.ShowError($"Custom 已存在: {customDir}");
+            if (json) Console.WriteLine("{\"success\":false}");
+            Environment.Exit(1);
+            return;
+        }
+        Directory.CreateDirectory(customDir);
+        foreach (var file in required) File.Copy(Path.Combine(source, file), Path.Combine(customDir, file), false);
+        await lineage.WriteSourceAsync(customDir, new CustomSourceInfo
+        {
+            Template = string.Empty,
+            Repository = string.Empty,
+            SourceHash = lineage.ComputeDirectoryHash(customDir),
+            CreatedAt = DateTimeOffset.UtcNow.ToString("o"),
+        });
+        display.ShowSuccess($"已导入 Custom: {configName}");
+        display.ShowInfo($"来源: {source}");
+        display.ShowInfo($"💡 使用 'deck start --target config:{configName}' 生成 images 并启动容器");
+        if (json) Console.WriteLine("{\"success\":true}");
+    }, customImportNameArg, customImportFromOption, customImportJsonOption);
+    customCommand.AddCommand(customImportCommand);
+
     var customCleanYesOption = new Option<bool>(["--yes", "-y"], "跳过删除确认");
     var cleanCommand = new Command("clean", "清理自定义配置")
     {
@@ -1015,8 +1309,299 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
         }
     }, templatesCleanYesOption);
     templatesCommand.AddCommand(cleanCommand);
+
+    // templates adopt：把项目根目录已有的容器配置接管为项目内模板（template 层）。
+    // 用于「已有非 Deck 管理的容器配置，想用 Deck 管理」：
+    // 根目录配置 → .deck/templates/<name>（managed:false）→ 派生 custom → images → 容器。
+    var adoptNameArg = new Argument<string>("template-name") { Description = "接管后的模板名称" };
+    var adoptFromOption = new Option<string?>(["--from", "-f"], "源目录，缺省为当前项目根目录") { Arity = ArgumentArity.ZeroOrOne };
+    var adoptJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var adoptCommand = new Command("adopt", "把项目根目录已有容器配置接管为模板")
+    {
+        adoptNameArg, adoptFromOption, adoptJsonOption
+    };
+    adoptCommand.SetHandler(async (string templateName, string? from, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        if (string.IsNullOrWhiteSpace(templateName) || templateName is "." or ".." ||
+            templateName.Any(c => !char.IsLetterOrDigit(c) && c is not ('.' or '_' or '-')))
+        {
+            display.ShowError("模板名称只能包含字母、数字、点、下划线和连字符");
+            Environment.Exit(1); return;
+        }
+        var source = Path.GetFullPath(from ?? Directory.GetCurrentDirectory());
+        var required = new[] { ".env", "compose.yaml", "Dockerfile" };
+        var missing = required.Where(file => !File.Exists(Path.Combine(source, file))).ToList();
+        if (missing.Count > 0)
+        {
+            display.ShowError($"源目录缺少必需文件: {string.Join(", ", missing)}（位于 {source}）");
+            Environment.Exit(1); return;
+        }
+        var templateDir = directory.GetTemplateDirectory(templateName);
+        if (Directory.Exists(templateDir))
+        {
+            display.ShowError($"模板已存在: {templateDir}");
+            Environment.Exit(1); return;
+        }
+        Directory.CreateDirectory(templateDir);
+        foreach (var file in required) File.Copy(Path.Combine(source, file), Path.Combine(templateDir, file), false);
+        // managed:false 表示这是项目内本地模板，尚未推送到任何模板仓库。
+        var sidecar = Path.Combine(templateDir, "deck-template.json");
+        await File.WriteAllTextAsync(sidecar,
+            "{\n  \"tags\": [\"adopted\"],\n  \"managed\": false\n}\n");
+        display.ShowSuccess($"已接管模板: {templateName}");
+        display.ShowInfo($"模板目录: {templateDir}");
+        display.ShowInfo("💡 使用 'deck start --target template:" + templateName + " --workflow editable' 派生 Custom");
+        if (json) Console.WriteLine("{\"success\":true}");
+    }, adoptNameArg, adoptFromOption, adoptJsonOption);
+    templatesCommand.AddCommand(adoptCommand);
+
+    // templates drift 子命令 - 检测 custom 与 images 快照的配置漂移（只读）
+    var driftJsonOption = new Option<bool>("--json", "以 JSON 输出，供桌面端消费");
+    var driftProjectOption = new Option<string?>("--project", "项目根目录，缺省为当前目录");
+    var driftCommand = new Command("drift", "检测配置漂移：custom 与 images 快照是否一致")
+    {
+        driftJsonOption,
+        driftProjectOption
+    };
+    driftCommand.SetHandler(async (bool json, string? project) =>
+    {
+        var loggingService = services.GetRequiredService<ILoggingService>();
+        var logger = loggingService.GetLogger("Deck.Console.Templates.Drift");
+        logger.LogInformation("Templates drift command called");
+        var driftService = services.GetRequiredService<IConfigurationDriftService>();
+        var root = Path.GetFullPath(project ?? Directory.GetCurrentDirectory());
+        var report = await driftService.DetectAsync(root);
+        var serializer = new System.Text.Json.JsonSerializerOptions
+        {
+            TypeInfoResolver = Deck.Core.Serialization.DeckJsonSerializerContext.Default,
+            WriteIndented = true,
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        };
+        var output = System.Text.Json.JsonSerializer.Serialize(report, serializer);
+        if (json)
+        {
+            Console.WriteLine(output);
+        }
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"项目: {report.ProjectRoot}");
+            display.ShowInfo($"快照数: {report.Snapshots.Count} · 漂移: {report.DriftCount}");
+            foreach (var snapshot in report.Snapshots)
+            {
+                if (!snapshot.HasDrift && snapshot.Error == null) continue;
+                display.ShowWarning($"  {snapshot.ImageName}: {snapshot.Error ?? $"{snapshot.Files.Count(item => item.Kind != DriftKind.Same)} 个文件不同"}");
+                display.ShowInfo("  💡 在 custom 改完后重新构建生成新快照；不要覆盖快照。");
+            }
+            if (report.DriftCount == 0) display.ShowSuccess("✅ 所有快照与当前 custom 一致");
+        }
+    }, driftJsonOption, driftProjectOption);
+    templatesCommand.AddCommand(driftCommand);
+
+    // templates repo 子命令组：管理 ~/.deck/repos 下的持久工作副本
+    var repoCommand = new Command("repo", "模板仓库工作副本管理");
+    var repoJsonOption = new Option<bool>("--json", "以 JSON 输出，供桌面端消费");
+    var repoBranchOption = new Option<string>("--branch", () => "main", "仓库分支");
+    var repoPathOption = new Option<string?>("--path", "本地工作副本目录（缺省 ~/.deck/repos/<id>）");
+    var repoForceOption = new Option<bool>("--force", "强制检查远端更新");
+
+    var repoAddCommand = new Command("add", "克隆并登记模板仓库")
+    {
+        repoJsonOption, repoBranchOption, repoPathOption, repoForceOption,
+        new Argument<string>("repository", "git 仓库地址"),
+    };
+    repoAddCommand.SetHandler(async (bool json, string branch, string? path, bool force, string repository) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var result = await service.AddAsync(repository, branch, path, force, CancellationToken.None);
+        PrintRepoResult(result, json);
+    }, repoJsonOption, repoBranchOption, repoPathOption, repoForceOption,
+       (Argument<string>)repoAddCommand.Arguments.Single());
+    repoCommand.AddCommand(repoAddCommand);
+
+    var repoListCommand = new Command("list", "列出所有工作副本") { repoJsonOption };
+    repoListCommand.SetHandler(async (bool json) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var items = await service.ListAsync(CancellationToken.None);
+        if (json) PrintJson(items, DeckJsonSerializerContext.Default.ListTemplateRepository);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"模板仓库工作副本 ({items.Count} 个):");
+            foreach (var item in items)
+                display.ShowInfo($"  {item.Id}  {(item.Official ? "[官方]" : "[自有]")}  {item.Repository}  {item.TemplateCount} 个模板");
+        }
+    }, repoJsonOption);
+    repoCommand.AddCommand(repoListCommand);
+
+    var repoStatusCommand = new Command("status", "查看工作副本 git 状态")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+    };
+    repoStatusCommand.SetHandler(async (bool json, string id) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var status = await service.StatusAsync(id, CancellationToken.None);
+        if (json) PrintJson(status, DeckJsonSerializerContext.Default.TemplateRepositoryStatus);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            display.ShowInfo($"{status.RepositoryId}: {status.Branch}@{status.Head} · {(status.Dirty ? "有未提交变更" : "干净")}");
+            foreach (var change in status.Changes) display.ShowInfo($"    {change}");
+        }
+    }, repoJsonOption, (Argument<string>)repoStatusCommand.Arguments.Single());
+    repoCommand.AddCommand(repoStatusCommand);
+
+    var repoTemplatesCommand = new Command("templates", "列出仓库内模板及文件")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+    };
+    repoTemplatesCommand.SetHandler(async (bool json, string id) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var templates = await service.TemplatesAsync(id, CancellationToken.None);
+        if (json) PrintJson(templates, DeckJsonSerializerContext.Default.ListRepositoryTemplate);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            foreach (var template in templates)
+                display.ShowInfo($"  {template.Name}  ({template.Files.Count} 文件)");
+        }
+    }, repoJsonOption, (Argument<string>)repoTemplatesCommand.Arguments.Single());
+    repoCommand.AddCommand(repoTemplatesCommand);
+
+    var repoPullCommand = new Command("pull", "拉取仓库最新模板")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+    };
+    repoPullCommand.SetHandler(async (bool json, string id) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var result = await service.PullAsync(id, CancellationToken.None);
+        if (json) PrintJson(result, DeckJsonSerializerContext.Default.TemplateRepositoryPullResult);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            foreach (var line in result.Logs) display.ShowInfo($"  {line}");
+        }
+    }, repoJsonOption, (Argument<string>)repoPullCommand.Arguments.Single());
+    repoCommand.AddCommand(repoPullCommand);
+
+    var repoCommitCommand = new Command("commit", "提交模板变更（仅自有仓库）")
+    {
+        repoJsonOption, new Argument<string>("id", "仓库 id"),
+        new Option<string>("--template", "模板名") { IsRequired = true },
+        new Option<string>("--message", "提交信息") { IsRequired = true },
+        new Option<bool>("--push", "提交后推送"),
+    };
+    var repoCommitTemplateOption = (Option<string>)repoCommitCommand.Options.Single(o => o.Name == "template");
+    var repoCommitMessageOption = (Option<string>)repoCommitCommand.Options.Single(o => o.Name == "message");
+    var repoCommitPushOption = (Option<bool>)repoCommitCommand.Options.Single(o => o.Name == "push");
+    repoCommitCommand.SetHandler(async (bool json, string id, string template, string message, bool push) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var result = await service.CommitAsync(id, template, message, push, CancellationToken.None);
+        if (json) PrintJson(result, DeckJsonSerializerContext.Default.TemplateRepositoryCommitResult);
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            foreach (var line in result.Logs) display.ShowInfo($"  {line}");
+        }
+    }, repoJsonOption, (Argument<string>)repoCommitCommand.Arguments.Single(),
+       repoCommitTemplateOption, repoCommitMessageOption, repoCommitPushOption);
+    repoCommand.AddCommand(repoCommitCommand);
+
+    // templates publish：把项目 Custom 发布为自有仓库的模板（反向血缘：custom → template）。
+    // 官方仓库只读，明确拒绝；用户自有仓库可复制后由用户决定是否 add/commit/push。
+    var publishCustomArg = new Argument<string>("custom-name") { Description = "要发布的 Custom 名称" };
+    var publishRepoOption = new Option<string>("--repo", "目标自有仓库 id") { IsRequired = true };
+    var publishNameOption = new Option<string?>("--name", "发布后的模板名，缺省与 Custom 同名") { Arity = ArgumentArity.ZeroOrOne };
+    var publishCommitOption = new Option<string?>("--message", "提供则自动 add+commit（否则仅复制文件）") { Arity = ArgumentArity.ZeroOrOne };
+    var publishPushOption = new Option<bool>("--push", "提交后推送");
+    var publishJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var publishCommand = new Command("publish", "把 Custom 发布为自有仓库模板")
+    {
+        publishCustomArg, publishRepoOption, publishNameOption, publishCommitOption, publishPushOption, publishJsonOption
+    };
+    publishCommand.SetHandler(async (string customName, string repoId, string? templateName, string? message, bool push, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var repoService = services.GetRequiredService<ITemplateRepositoryService>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var index = await repoService.LoadIndexAsync();
+        var repo = index.Repositories.FirstOrDefault(item => item.Id == repoId);
+        if (repo == null) { display.ShowError($"仓库不存在: {repoId}"); Environment.Exit(1); return; }
+        if (repo.Official)
+        {
+            display.ShowError("官方模板仓库只读，不能发布用户的 Custom。请配置自己的仓库后重试。");
+            Environment.Exit(1);
+            return;
+        }
+        var customDir = directory.GetCustomConfigPath(customName);
+        if (!Directory.Exists(customDir)) { display.ShowError($"Custom 不存在: {customDir}"); Environment.Exit(1); return; }
+        var name = string.IsNullOrWhiteSpace(templateName) ? customName : templateName.Trim();
+        var templateDir = Path.Combine(repo.Path ?? string.Empty, "templates", name);
+        if (Directory.Exists(templateDir)) { display.ShowError($"模板已存在: {templateDir}"); Environment.Exit(1); return; }
+        Directory.CreateDirectory(templateDir);
+        foreach (var file in Directory.EnumerateFiles(customDir, "*", SearchOption.AllDirectories))
+        {
+            var fileName = Path.GetFileName(file);
+            if (fileName == ".deck-source.json" || fileName == ".deck-metadata") continue;
+            var relative = Path.GetRelativePath(customDir, file);
+            var target = Path.Combine(templateDir, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: false);
+        }
+        display.ShowSuccess($"已把 Custom '{customName}' 发布为模板 '{name}'（仓库 {repo.Id}）");
+        display.ShowInfo($"模板目录: {templateDir}");
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            var result = await repoService.CommitAsync(repoId, name, message, push, CancellationToken.None);
+            foreach (var line in result.Logs) display.ShowInfo($"  {line}");
+        }
+        else display.ShowInfo("💡 如需提交，使用 'deck templates repo commit <id> --template <name> --message <msg> [--push]'");
+        if (json) Console.WriteLine("{\"success\":true}");
+    }, publishCustomArg, publishRepoOption, publishNameOption, publishCommitOption, publishPushOption, publishJsonOption);
+    repoCommand.AddCommand(publishCommand);
+
+    var repoReadCommand = new Command("read", "读取模板文件")
+    {
+        repoJsonOption,
+        new Argument<string>("id", "仓库 id"),
+        new Option<string>("--template", "模板名") { IsRequired = true },
+        new Option<string>("--file", "文件名") { IsRequired = true },
+    };
+    var repoReadTemplateOption = (Option<string>)repoReadCommand.Options.Single(o => o.Name == "template");
+    var repoReadFileOption = (Option<string>)repoReadCommand.Options.Single(o => o.Name == "file");
+    repoReadCommand.SetHandler(async (bool json, string id, string template, string file) =>
+    {
+        var service = services.GetRequiredService<ITemplateRepositoryService>();
+        var content = await service.ReadFileAsync(id, template, file, CancellationToken.None);
+        if (json) PrintJson(new TemplateFileContent { Content = content }, DeckJsonSerializerContext.Default.TemplateFileContent);
+        else Console.WriteLine(content);
+    }, repoJsonOption, (Argument<string>)repoReadCommand.Arguments.Single(), repoReadTemplateOption, repoReadFileOption);
+    repoCommand.AddCommand(repoReadCommand);
+
+    templatesCommand.AddCommand(repoCommand);
     
     rootCommand.AddCommand(templatesCommand);
+}
+
+static void PrintJson<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+{
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(value, typeInfo));
+}
+
+static void PrintRepoResult(TemplateRepositoryAddResult result, bool json)
+{
+    if (json) PrintJson(result, DeckJsonSerializerContext.Default.TemplateRepositoryAddResult);
+    else
+    {
+        foreach (var line in result.Logs) Console.WriteLine(line);
+    }
 }
 
 static async Task<bool> TryConfigureEngine(IServiceProvider services, string? engine)
@@ -1070,11 +1655,15 @@ static void ShowMainHelp(string programName, string description, string version)
     Console.WriteLine("  shell [image-name]    进入容器");
     Console.WriteLine();
     Console.WriteLine("  custom list           列出用户自定义配置");
-    Console.WriteLine("  custom create         创建新的自定义配置");
+    Console.WriteLine("  custom create         从模板创建新的自定义配置");
+    Console.WriteLine("  custom init           不依赖模板直接创建自定义配置");
     Console.WriteLine("  custom edit [name]    显示配置路径（--open 打开文件）");
     Console.WriteLine("  custom clean          清理自定义配置");
     Console.WriteLine();
     Console.WriteLine("  images list           列出已构建镜像");
+    Console.WriteLine("  images create         从 Custom 生成快照（不构建不启动）");
+    Console.WriteLine("  images import         从已有 Dockerfile/compose 导入快照");
+    Console.WriteLine("  images migrate        将 .deck-metadata 升级为规范格式 (--dry-run, --json)");
     Console.WriteLine("  images clean          清理旧镜像 (--keep >= 0, --dry-run, --config-only)");
     Console.WriteLine("  images info           显示镜像信息");
     Console.WriteLine("  images help           显示镜像目录权限说明");

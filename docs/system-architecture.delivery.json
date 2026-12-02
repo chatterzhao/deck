@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b9277fd3-d8d3-458b-8ed7-b51a3af93596",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/tmp/arch-candidate.json",
+  "output": "/private/tmp/deck-system-arch.html",
+  "specification": {
+    "sha256": "09ede67ab0b7e1631049c700059b696118c8f348857d3bd7ef144fc8a1013c73",
+    "bytes": 5967
+  },
+  "artifact": {
+    "sha256": "11a2fb6151271c01f459cfcae55d99edbe76247574d80d162e8db5f9b0e24b70",
+    "bytes": 847570
+  }
+}

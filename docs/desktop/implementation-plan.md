@@ -1,6 +1,8 @@
-# Deck Desktop 实施计划
+# Deck Desktop 实施计划（历史归档）
 
-> 当前状态：核心功能已在 Windows 完成构建与启动验证；macOS/Linux 需在对应 CI 或设备上验证。
+> **本文已归档**，仅保留最初的阶段划分与验收基线，不代表当前状态。
+> 当前设计请读 [产品设计](product-design.md)，实现边界请读 [架构](architecture.md)，
+> 最终用户请读 [项目 README](../../README.md)。
 
 ## 阶段 0：CLI 职能复核
 

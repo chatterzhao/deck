@@ -24,14 +24,19 @@ public class DirectoryManagementService : IDirectoryManagementService
     private const string MetadataFileName = ".deck-metadata";
     private const string GitIgnoreFileName = ".gitignore";
 
+    private readonly ICustomLineageService _customLineageService;
+
     public DirectoryManagementService(
         ILogger<DirectoryManagementService> logger,
         IFileSystemService fileSystemService,
-        IImagePermissionService imagePermissionService)
+        IImagePermissionService imagePermissionService,
+        ICustomLineageService? customLineageService = null)
     {
         _logger = logger;
         _fileSystemService = fileSystemService;
         _imagePermissionService = imagePermissionService;
+        _customLineageService = customLineageService ?? new CustomLineageService(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CustomLineageService>.Instance);
     }
 
     /// <summary>
@@ -235,6 +240,47 @@ public class DirectoryManagementService : IDirectoryManagementService
     }
 
     /// <summary>
+    /// 不依赖模板创建 custom 骨架：写入最小可用的 Dockerfile / compose.yaml / .env。
+    /// 用户可在桌面端或编辑器里改写，链路与"从模板复制"完全一致。
+    /// </summary>
+    public async Task<bool> CreateCustomWithoutTemplateAsync(string customName)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(customName) || customName is "." or ".."
+                || customName.Any(char.IsWhiteSpace) || customName.Contains('/') || customName.Contains('\\'))
+            {
+                _logger.LogWarning("自定义配置名不合法: {CustomName}", customName);
+                return false;
+            }
+
+            var targetPath = GetCustomConfigPath(customName);
+            if (Directory.Exists(targetPath))
+            {
+                _logger.LogWarning("自定义配置已存在，拒绝覆盖: {TargetPath}", targetPath);
+                return false;
+            }
+
+            Directory.CreateDirectory(targetPath);
+            var projectName = customName.Replace('-', '_');
+            await File.WriteAllTextAsync(Path.Combine(targetPath, "Dockerfile"),
+                "FROM alpine:latest\nWORKDIR /workspace\n");
+            await File.WriteAllTextAsync(Path.Combine(targetPath, "compose.yaml"),
+                $"services:\n  {projectName}:\n    build: .\n    working_dir: /workspace\n    volumes:\n      - ..:/workspace\n");
+            await File.WriteAllTextAsync(Path.Combine(targetPath, ".env"),
+                $"PROJECT_NAME={projectName}\n");
+
+            _logger.LogInformation("已创建独立 custom 配置: {CustomName}", customName);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "创建独立 custom 配置失败: {CustomName}", customName);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 获取镜像元数据 - 对应 deck-shell 的镜像元数据读取
     /// </summary>
     public async Task<ImageMetadata?> GetImageMetadataAsync(string imageName)
@@ -251,10 +297,8 @@ public class DirectoryManagementService : IDirectoryManagementService
                 return null;
             }
 
-            var jsonContent = await File.ReadAllTextAsync(metadataPath);
-            var metadata = JsonSerializer.Deserialize(jsonContent, DeckJsonSerializerContext.Default.ImageMetadata);
-
-            return metadata;
+            var content = await File.ReadAllTextAsync(metadataPath);
+            return ImageMetadataFile.Deserialize(content);
         }
         catch (Exception ex)
         {
@@ -278,9 +322,8 @@ public class DirectoryManagementService : IDirectoryManagementService
             // 确保镜像目录存在
             await _fileSystemService.EnsureDirectoryExistsAsync(imagePath);
 
-            // 序列化并保存元数据
-            var jsonContent = JsonSerializer.Serialize(metadata, DeckJsonSerializerContext.Default.ImageMetadata);
-            await File.WriteAllTextAsync(metadataPath, jsonContent);
+            // 规范格式由 ImageMetadataFile 统一保证，禁止此处自行拼装
+            await File.WriteAllTextAsync(metadataPath, ImageMetadataFile.Serialize(metadata));
 
             _logger.LogDebug("保存镜像元数据: {ImageName}", metadata.ImageName);
         }
@@ -672,6 +715,29 @@ public class DirectoryManagementService : IDirectoryManagementService
         return Path.Combine(currentPath, DeckDirName, ImagesDirName, imageName);
     }
 
+    public string GetImagesRootDirectory()
+    {
+        return Path.Combine(Directory.GetCurrentDirectory(), DeckDirName, ImagesDirName);
+    }
+
+    /// <summary>读取当前项目 config.json 中配置的模板仓库地址（仅用于血缘记录）。</summary>
+    private static async Task<string> ReadConfiguredRepositoryAsync()
+    {
+        try
+        {
+            var configPath = Path.Combine(Directory.GetCurrentDirectory(), DeckDirName, "config.json");
+            if (!File.Exists(configPath)) return string.Empty;
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
+            if (document.RootElement.TryGetProperty("remoteTemplates", out var remote)
+                && remote.TryGetProperty("repository", out var repository))
+            {
+                return repository.GetString() ?? string.Empty;
+            }
+        }
+        catch { /* 血缘记录不应阻断创建流程 */ }
+        return string.Empty;
+    }
+
     /// <summary>
     /// 从模板创建Custom配置
     /// </summary>
@@ -687,6 +753,11 @@ public class DirectoryManagementService : IDirectoryManagementService
                 _logger.LogError("模板目录不存在: {TemplateDir}", templateDir);
                 return false;
             }
+            if (Directory.Exists(customDir))
+            {
+                _logger.LogWarning("自定义配置已存在，拒绝覆盖: {CustomDir}", customDir);
+                return false;
+            }
 
             // 创建目标目录
             Directory.CreateDirectory(customDir);
@@ -694,12 +765,23 @@ public class DirectoryManagementService : IDirectoryManagementService
             // 复制所有文件，包括隐藏文件
             await _fileSystemService.CopyDirectoryAsync(templateDir, customDir, true);
 
-            // 更新PROJECT_NAME避免冲突
+            // 更新PROJECT_NAME避免冲突；名称与模板相同时内容不变，哈希可严格相等
             var envFile = Path.Combine(customDir, ".env");
             if (File.Exists(envFile))
             {
                 await UpdateProjectNameInEnvAsync(envFile, customName);
             }
+
+            // 写入血缘标记：记录来源模板与"复制完成时"的内容哈希。
+            // 哈希在 ProjectName 改写之后计算，保证默认同名时可严格比对。
+            var repository = await ReadConfiguredRepositoryAsync();
+            await _customLineageService.WriteSourceAsync(customDir, new CustomSourceInfo
+            {
+                Template = templateName,
+                Repository = repository,
+                SourceHash = _customLineageService.ComputeDirectoryHash(customDir),
+                CreatedAt = DateTimeOffset.UtcNow.ToString("o"),
+            });
 
             _logger.LogInformation("已从模板创建Custom配置: {TemplateName} -> {CustomName}", templateName, customName);
             return true;

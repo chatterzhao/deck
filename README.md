@@ -20,7 +20,7 @@
 
 ## 架构
 
-[打开交互式架构图](architecture.html)：查看 Deck 的管理边界，以及 Kiri、Podman、Docker 在运行时层的位置。
+[打开交互式架构图](docs/system-architecture.html)：查看 Deck 的管理边界、`templates → custom → images` 三层配置链，以及 Kiri、Podman、Docker 在运行时层的位置。
 
 ## 最快上手
 
@@ -329,11 +329,13 @@ podman system prune -f
 
 ## 🖥️ Deck Desktop
 
-Deck Desktop 是 CLI 的图形化控制台，提供项目概览、Templates/Custom/Images 管理、模板与镜像源操作、命令输出面板和多标签内嵌终端。业务逻辑仍由 `deck` CLI 执行，桌面端通过结构化参数调用，不直接操作 Podman/Docker。
+Deck Desktop 是 CLI 的图形控制台。主视图是**血缘画布**：仓库、模板、Custom、Images 快照、容器按单向箭头连接，节点右侧的 `+` 就是动作——从模板派生配置、从配置构建并启动容器。点节点打开详情面板，在那里编辑文件、提交 git、重建快照或控制容器。
 
-- 架构与边界：[docs/desktop/architecture.md](docs/desktop/architecture.md)
-- 实施计划与验收：[docs/desktop/implementation-plan.md](docs/desktop/implementation-plan.md)
-- 桌面开发与打包：[desktop/README.md](desktop/README.md)
+侧栏还有 **容器列表**（kiri 风格，显示容器名与对应 images 快照名）和**设置**（语言、主题、引擎、版本与更新检查）。没有独立的"新建项目"入口：项目在派生 Custom 时选目录即创建。
+
+业务逻辑仍由 `deck` CLI 执行，桌面端通过结构化参数调用，不直接操作 Podman/Docker。
+
+- [Desktop 交互架构图](docs/desktop-architecture.html) · [架构与边界](docs/desktop/architecture.md) · [开发打包](desktop/README.md)
 
 开发：
 

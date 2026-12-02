@@ -146,19 +146,54 @@ public class ImageMetadata
     public string? ContainerName { get; set; }
 
     /// <summary>
+    /// 构建快照所属项目的根目录（绝对路径），在构建时固化。
+    /// 不再依赖 SourceConfig 的相对 cwd 推断，换目录运行也不会错位。
+    /// </summary>
+    public string? ProjectRoot { get; set; }
+
+    /// <summary>
     /// 运行时变量（来自 .env）
     /// </summary>
     public Dictionary<string, string> RuntimeVariables { get; set; } = new();
 
     /// <summary>
+    /// 构建/启动该快照时使用的容器引擎（podman/docker/kiri）。
+    /// 每个快照独立记录，容器列表据此显示真实引擎。
+    /// </summary>
+    public string? Engine { get; set; }
+
+    /// <summary>
     /// 构建时变量
     /// </summary>
     public Dictionary<string, string> BuildTimeVariables { get; set; } = new();
+
+    /// <summary>
+    /// 元数据文件格式标识。规范值见 ImageMetadataFile.CanonicalFormat；
+    /// 旧快照没有此字段，读取端按历史格式兼容。
+    /// </summary>
+    public string? Format { get; set; }
+
+    /// <summary>
+    /// 元数据 schema 版本。旧快照没有此字段，视为 0。
+    /// </summary>
+    public int? SchemaVersion { get; set; }
 }
 
 /// <summary>
 /// 构建状态枚举
 /// </summary>
+/// <summary>
+/// images 元数据迁移结果（deck images migrate --json）。
+/// </summary>
+public class MetadataMigrationResult
+{
+    public bool DryRun { get; set; }
+    public int Migrated { get; set; }
+    public int Skipped { get; set; }
+    public int Failed { get; set; }
+    public List<string> Names { get; set; } = new();
+}
+
 public enum BuildStatus
 {
     /// <summary>

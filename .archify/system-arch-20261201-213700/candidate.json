@@ -1,0 +1,301 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Deck 系统架构",
+    "locale": "zh-CN",
+    "output": "architecture-map.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "git@gitee-zhaoquan:zhaoquan/deck.git",
+      "revision": "378429ca0022de48369e98b1df3d1e56453fc6ed",
+      "link_mode": "local-only"
+    }
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "开发者 / AI / CI",
+      "sublabel": "CLI 或 Desktop",
+      "pos": [
+        40,
+        250
+      ],
+      "size": [
+        130,
+        62
+      ]
+    },
+    {
+      "id": "cli",
+      "type": "backend",
+      "label": "deck CLI",
+      "sublabel": "配置编排与事实来源",
+      "pos": [
+        250,
+        250
+      ],
+      "size": [
+        140,
+        66
+      ],
+      "tag": ".NET 10",
+      "sources": [
+        {
+          "path": "src/Deck.Console/Program.cs",
+          "line": 108,
+          "end_line": 125
+        },
+        {
+          "path": "src/Deck.Services/ServiceCollectionExtensions.cs",
+          "line": 55,
+          "end_line": 65
+        }
+      ]
+    },
+    {
+      "id": "templates",
+      "type": "database",
+      "label": "templates",
+      "sublabel": "远程同步 · 只读",
+      "pos": [
+        480,
+        110
+      ],
+      "size": [
+        140,
+        62
+      ],
+      "sources": [
+        {
+          "path": "src/Deck.Services/DirectoryManagementService.cs",
+          "line": 20,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "custom",
+      "type": "backend",
+      "label": "custom",
+      "sublabel": "用户配置 · 唯一可编辑",
+      "pos": [
+        480,
+        250
+      ],
+      "size": [
+        140,
+        62
+      ],
+      "sources": [
+        {
+          "path": "src/Deck.Services/DirectoryManagementService.cs",
+          "line": 742,
+          "end_line": 780
+        }
+      ]
+    },
+    {
+      "id": "images",
+      "type": "database",
+      "label": "images",
+      "sublabel": "构建快照 · 只读",
+      "pos": [
+        480,
+        390
+      ],
+      "size": [
+        140,
+        62
+      ],
+      "sources": [
+        {
+          "path": "src/Deck.Services/DirectoryManagementService.cs",
+          "line": 797,
+          "end_line": 822
+        }
+      ]
+    },
+    {
+      "id": "git",
+      "type": "cloud",
+      "label": "项目 git / 模板仓库",
+      "sublabel": "配置版本控制",
+      "pos": [
+        710,
+        110
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "tag": "不锁定在工具内"
+    },
+    {
+      "id": "engine",
+      "type": "cloud",
+      "label": "容器引擎",
+      "sublabel": "Kiri / Podman / Docker",
+      "pos": [
+        710,
+        390
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "src/Deck.Services/ServiceCollectionExtensions.cs",
+          "line": 63
+        }
+      ]
+    },
+    {
+      "id": "container",
+      "type": "external",
+      "label": "运行容器",
+      "sublabel": "项目根挂载 /workspace",
+      "pos": [
+        930,
+        390
+      ],
+      "size": [
+        140,
+        62
+      ]
+    },
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "label": "Deck Desktop",
+      "sublabel": "画布 / 容器列表 / 设置",
+      "pos": [
+        250,
+        480
+      ],
+      "size": [
+        140,
+        66
+      ],
+      "tag": "Tauri 2 + React",
+      "sources": [
+        {
+          "path": "desktop/src/App.tsx",
+          "line": 450,
+          "end_line": 500
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Deck 管理边界：配置层",
+      "wraps": [
+        "cli",
+        "templates",
+        "custom",
+        "images"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "user-cli",
+      "from": "user",
+      "to": "cli",
+      "label": "deck 命令",
+      "variant": "emphasis"
+    },
+    {
+      "id": "user-desktop",
+      "from": "user",
+      "to": "desktop",
+      "label": "图形操作"
+    },
+    {
+      "id": "desktop-cli",
+      "from": "desktop",
+      "to": "cli",
+      "label": "invoke / --json",
+      "variant": "emphasis"
+    },
+    {
+      "id": "sync",
+      "from": "cli",
+      "to": "templates",
+      "label": "同步",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "derive",
+      "from": "templates",
+      "to": "custom",
+      "label": "复制派生",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "snapshot",
+      "from": "custom",
+      "to": "images",
+      "label": "构建快照",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "git-link",
+      "from": "custom",
+      "to": "git",
+      "label": "提交 / 推送",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "engine-call",
+      "from": "cli",
+      "to": "engine",
+      "label": "构建 / 启停",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "run",
+      "from": "engine",
+      "to": "container",
+      "label": "启动",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "三层配置链",
+      "items": [
+        "templates 来自远程，每次 start 覆盖，只读",
+        "custom 是用户配置，复制派生，纳入项目 git",
+        "images 是构建快照，与容器一一对应，只读"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "可迁移",
+      "items": [
+        "生成物保持标准 Dockerfile / Compose / .env",
+        "不装 Deck 也能直接给容器引擎使用"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "边界",
+      "items": [
+        "Deck 不实现容器运行时",
+        "CLI 是唯一事实来源，Desktop 不重写业务逻辑"
+      ]
+    }
+  ]
+}

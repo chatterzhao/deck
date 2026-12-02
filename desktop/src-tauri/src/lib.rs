@@ -46,12 +46,16 @@ struct ResourceInfo {
     kind: String,
     complete: bool,
     tags: Vec<String>,
+    /// 模板是否有仓库管理（deck-template.json 的 managed 字段）；非模板为 None
+    managed: Option<bool>,
     container_name: Option<String>,
     /// images 的上游配置名（来自 .deck-metadata.sourceConfig）
     source_config: Option<String>,
     build_status: Option<String>,
     created_at: Option<String>,
     last_started: Option<String>,
+    /// images 构建时使用的容器引擎
+    engine: Option<String>,
     files: Vec<ResourceFile>,
 }
 
@@ -60,9 +64,100 @@ struct ResourceInfo {
 struct ProjectSnapshot {
     root: String,
     config: Option<serde_json::Value>,
+    /// Deck 的核心：模板配置的来源仓库。桌面端把它提升为一等公民展示。
+    template_source: TemplateSourceInfo,
     templates: Vec<ResourceInfo>,
     custom: Vec<ResourceInfo>,
     images: Vec<ResourceInfo>,
+    /// custom 配置是否纳入项目版本控制（Deck 的价值主张之一）。
+    custom_tracked: bool,
+    /// 项目是否有可用的版本控制根目录。
+    has_vcs: bool,
+}
+
+/// 与 CLI 的 DeckConfig.RemoteTemplates 对应的桌面端只读视图。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplateSourceInfo {
+    /// 仓库地址（HTTP(S) 或 SSH）。
+    repository: String,
+    branch: String,
+    cache_ttl: String,
+    auto_update: bool,
+    /// 是否指向 Deck 官方模板仓库。
+    official: bool,
+    /// config.json 是否存在；缺省时展示 CLI 默认值。
+    configured: bool,
+    /// 仓库地址是否是用户自定义（非官方）。
+    custom: bool,
+}
+
+/// 与 CLI 默认值保持一致：gitee 官方仓库 / main / 24h / 自动更新。
+const OFFICIAL_REPOSITORIES: &[&str] = &[
+    "https://gitee.com/zhaoquan/deck.git",
+    "https://github.com/chatterzhao/deck.git",
+    "git@gitee.com:zhaoquan/deck.git",
+    "git@github.com:chatterzhao/deck.git",
+];
+const DEFAULT_REPOSITORY: &str = "https://gitee.com/zhaoquan/deck.git";
+const DEFAULT_BRANCH: &str = "main";
+const DEFAULT_CACHE_TTL: &str = "24h";
+
+/// 从 config.json 解析 remoteTemplates；值缺失时回退到 CLI 默认，保持前端只处理一种形状。
+fn parse_template_source(root: &Path) -> TemplateSourceInfo {
+    let config_path = root.join(".deck").join("config.json");
+    let text = fs::read_to_string(&config_path).ok();
+    let value: Option<serde_json::Value> = text.as_deref().and_then(|raw| serde_json::from_str(raw).ok());
+
+    let repository = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("repository")?.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(DEFAULT_REPOSITORY)
+        .to_string();
+    let branch = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("branch")?.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(DEFAULT_BRANCH)
+        .to_string();
+    let cache_ttl = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("cacheTtl")?.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(DEFAULT_CACHE_TTL)
+        .to_string();
+    let auto_update = value
+        .as_ref()
+        .and_then(|config| config.get("remoteTemplates")?.get("autoUpdate")?.as_bool())
+        .unwrap_or(true);
+
+    let normalized = repository.trim_end_matches(".git").to_lowercase();
+    let official = OFFICIAL_REPOSITORIES
+        .iter()
+        .any(|candidate| candidate.trim_end_matches(".git").to_lowercase() == normalized);
+
+    TemplateSourceInfo {
+        repository,
+        branch,
+        cache_ttl,
+        auto_update,
+        official,
+        configured: value.is_some(),
+        custom: !official,
+    }
+}
+
+/// 判断 git 是否跟踪了 .deck/custom（Deck 的价值主张：配置以 git 管理，而非锁死在工具内）。
+fn custom_is_tracked(root: &Path) -> bool {
+    let output = Command::new("git")
+        .args(["check-ignore", "-q", ".deck/custom"])
+        .current_dir(root)
+        .output();
+    match output {
+        Ok(result) => !result.status.success(),
+        Err(_) => false,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +166,8 @@ struct ProjectRootInfo {
     has_vcs: bool,
     vcs_root: Option<String>,
     has_deck: bool,
+    /// 根目录是否已有可被 Deck 接管的容器配置（Dockerfile + 任一常见 compose 文件名）。
+    root_container_config: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -113,6 +210,83 @@ struct ImageMetadata {
     build_status: Option<u8>,
     created_at: Option<String>,
     last_started: Option<String>,
+    engine: Option<String>,
+    /// 规范格式标识；旧快照没有此字段。
+    format: Option<String>,
+    /// 规范 schema 版本；旧快照没有此字段（视为 0）。
+    schema_version: Option<u8>,
+}
+
+/// .deck-metadata 的唯一读取入口：`format`/`schemaVersion` 决定规范格式，
+/// 无标识的旧 JSON 与 KEY=VALUE 仅作只读兼容，由 CLI `deck images migrate` 升级。
+fn parse_image_metadata(text: &str) -> Option<ImageMetadata> {
+    let trimmed = text.trim_start_matches(|c: char| {
+        matches!(c, '\u{feff}' | ' ' | '\t' | '\r' | '\n')
+    });
+
+    if trimmed.starts_with('{') {
+        if let Ok(metadata) = serde_json::from_str::<ImageMetadata>(trimmed) {
+            // 显式标识决定格式；未知格式或未来版本明确拒绝，避免静默误读。
+            if metadata
+                .format
+                .as_deref()
+                .is_some_and(|format| format != "deck-image-metadata")
+            {
+                return None;
+            }
+            if metadata.schema_version.is_some_and(|version| version > 1) {
+                return None;
+            }
+            return Some(metadata);
+        }
+    }
+
+    let mut metadata = ImageMetadata {
+        container_name: None,
+        source_config: None,
+        build_status: None,
+        created_at: None,
+        last_started: None,
+        engine: None,
+        format: None,
+        schema_version: None,
+    };
+    let mut found = false;
+    for line in trimmed.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim() {
+            "CONTAINER_NAME" => metadata.container_name = Some(value.to_string()),
+            "SOURCE_CONFIG" => metadata.source_config = Some(value.to_string()),
+            "ENGINE" => metadata.engine = Some(value.to_string()),
+            "BUILD_STATUS" => metadata.build_status = parse_build_status(value),
+            "CREATED_AT" => metadata.created_at = Some(value.to_string()),
+            "LAST_STARTED" => metadata.last_started = Some(value.to_string()),
+            _ => continue,
+        }
+        found = true;
+    }
+    found.then_some(metadata)
+}
+
+fn parse_build_status(value: &str) -> Option<u8> {
+    if let Ok(number) = value.parse::<u8>() {
+        return Some(number);
+    }
+    match value.to_ascii_lowercase().as_str() {
+        "prepared" => Some(0),
+        "building" => Some(1),
+        "built" => Some(2),
+        "running" => Some(3),
+        "stopped" => Some(4),
+        "failed" => Some(5),
+        _ => None,
+    }
 }
 
 impl ImageMetadata {
@@ -138,15 +312,19 @@ pub fn run() {
             deck_info,
             load_settings,
             save_settings,
+            read_ssh_aliases,
             scan_project,
             inspect_project_root,
+            save_template_source,
             read_config_file,
             write_config_file,
             git_custom_status,
             git_custom_commit,
             git_push,
+            run_deck_json,
             run_deck,
             cancel_operation,
+            check_update,
             terminal_open,
             terminal_write,
             terminal_resize,
@@ -256,13 +434,70 @@ fn scan_project(root: String) -> Result<ProjectSnapshot, String> {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
 
+    let custom_tracked = custom_is_tracked(&root_path);
+    let has_vcs = root_path.join(".git").is_dir()
+        || root_path.join(".hg").is_dir()
+        || root_path.join(".svn").is_dir();
+
     Ok(ProjectSnapshot {
+        template_source: parse_template_source(&root_path),
         root,
         templates: scan_resources(&deck_dir.join("templates"), "template"),
         custom: scan_resources(&deck_dir.join("custom"), "custom"),
         images: scan_resources(&deck_dir.join("images"), "image"),
         config,
+        custom_tracked,
+        has_vcs,
     })
+}
+
+/// 受控地切换模板仓库：只改 .deck/config.json 的 remoteTemplates.repository/branch，
+/// 保留 registry 等其余字段。仓库地址必须是常见 git URL，防止写入任意内容。
+#[tauri::command]
+fn save_template_source(root: String, repository: String, branch: String) -> Result<TemplateSourceInfo, String> {
+    let root_path = PathBuf::from(&root);
+    let config_path = root_path.join(".deck").join("config.json");
+    if !config_path.is_file() {
+        return Err("项目尚未初始化 .deck/config.json，请先运行 deck start。".to_string());
+    }
+
+    let repository = repository.trim().to_string();
+    if !is_valid_repository(&repository) {
+        return Err("仓库地址无效：仅支持 http://、https://、git@ 或 ssh:// 开头的 git 仓库地址。".to_string());
+    }
+    let branch = branch.trim().to_string();
+    if !is_simple_name(&branch) && !branch.contains('/') {
+        return Err("分支名无效。".to_string());
+    }
+    if branch.contains("..") || branch.contains('\0') || branch.trim() != branch {
+        return Err("分支名无效。".to_string());
+    }
+
+    let text = fs::read_to_string(&config_path).map_err(|error| format!("读取配置失败: {error}"))?;
+    let mut config: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| format!("配置不是合法 JSON: {error}"))?;
+    let remote = config
+        .as_object_mut()
+        .ok_or("config.json 顶层必须是对象")?
+        .entry("remoteTemplates")
+        .or_insert_with(|| serde_json::json!({}));
+    let remote = remote.as_object_mut().ok_or("remoteTemplates 必须是对象")?;
+    remote.insert("repository".to_string(), serde_json::Value::String(repository));
+    remote.insert("branch".to_string(), serde_json::Value::String(branch));
+
+    let pretty = serde_json::to_string_pretty(&config).map_err(|error| error.to_string())?;
+    fs::write(&config_path, pretty).map_err(|error| format!("保存配置失败: {error}"))?;
+    Ok(parse_template_source(&root_path))
+}
+
+fn is_valid_repository(value: &str) -> bool {
+    if value.is_empty() || value.len() > 512 || value.contains('\n') || value.contains('\r') || value.contains('\0') {
+        return false;
+    }
+    value.starts_with("http://")
+        || value.starts_with("https://")
+        || value.starts_with("git@")
+        || value.starts_with("ssh://")
 }
 
 /// 检查所选目录是否是项目根目录：
@@ -295,10 +530,15 @@ fn inspect_project_root(path: String) -> Result<ProjectRootInfo, String> {
         .iter()
         .any(|marker| start.join(marker).exists());
 
+    let compose_files = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+    let root_container_config = start.join("Dockerfile").is_file()
+        && compose_files.iter().any(|name| start.join(name).is_file());
+
     Ok(ProjectRootInfo {
         has_vcs,
         vcs_root,
         has_deck: start.join(".deck").is_dir(),
+        root_container_config,
     })
 }
 
@@ -318,7 +558,7 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
 
         let metadata: Option<ImageMetadata> = fs::read_to_string(path.join(".deck-metadata"))
             .ok()
-            .and_then(|text| serde_json::from_str::<ImageMetadata>(&text).ok());
+            .and_then(|text| parse_image_metadata(&text));
 
         resources.push(ResourceInfo {
             name: entry.file_name().to_string_lossy().to_string(),
@@ -326,11 +566,13 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
             kind: kind.to_string(),
             complete,
             tags: read_template_tags(&path),
+            managed: read_template_managed(&path),
             container_name: metadata.as_ref().and_then(|item| item.container_name.clone()),
             source_config: metadata.as_ref().and_then(|item| item.source_config.clone()),
             build_status: metadata.as_ref().and_then(ImageMetadata::build_status_label),
             created_at: metadata.as_ref().and_then(|item| item.created_at.clone()),
             last_started: metadata.as_ref().and_then(|item| item.last_started.clone()),
+            engine: metadata.as_ref().and_then(|item| item.engine.clone()),
             files: scan_config_files(&path),
         });
     }
@@ -343,6 +585,49 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
 struct TemplateMeta {
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    managed: bool,
+}
+
+/// 模板是否有仓库管理：读 deck-template.json 的 managed；不存在视为未管理。
+fn read_template_managed(directory: &Path) -> Option<bool> {
+    let meta = fs::read_to_string(directory.join("deck-template.json")).ok()
+        .and_then(|text| serde_json::from_str::<TemplateMeta>(&text).ok())?;
+    Some(meta.managed)
+}
+
+/// 只读 ~/.ssh/config 中的 Host / HostName 映射，供仓库地址智能选择。
+/// 明确不读取 IdentityFile、证书或任何密钥内容。
+#[tauri::command]
+fn read_ssh_aliases() -> Vec<serde_json::Value> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = Path::new(&home).join(".ssh").join("config");
+    let text = match fs::read_to_string(&path) {
+        Ok(value) => value,
+        Err(_) => return Vec::new(),
+    };
+    let mut aliases: Vec<serde_json::Value> = Vec::new();
+    let mut current: Option<String> = None;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let mut parts = line.split_whitespace();
+        let key = parts.next().unwrap_or("").to_ascii_lowercase();
+        let value = parts.collect::<Vec<_>>().join(" ");
+        if key == "host" {
+            // 一个 Host 可能列出多个别名，只取非通配符的第一个作为展示名。
+            if let Some(alias) = value.split_whitespace().find(|item| !item.contains('*') && !item.contains('?')) {
+                current = Some(alias.to_string());
+            } else {
+                current = None;
+            }
+        } else if key == "hostname" {
+            if let Some(alias) = current.take() {
+                aliases.push(serde_json::json!({ "alias": alias, "hostname": value }));
+            }
+        }
+    }
+    aliases
 }
 
 fn read_template_tags(directory: &Path) -> Vec<String> {
@@ -485,6 +770,50 @@ fn git_push(root: String) -> Result<String, String> {
     run_git(&root, &["push"])
 }
 
+/// 一次性执行 Deck CLI 命令并捕获 stdout/stderr，供桌面端解析 `--json` 输出。
+/// 与 run_deck 不同：不走 Channel 流式输出，适合 repo list/templates/status/drift 等短查询。
+#[tauri::command]
+fn run_deck_json(cli_path: String, args: Vec<String>, cwd: String) -> Result<String, String> {
+    let mut command = Command::new(&cli_path);
+    command
+        .args(&args)
+        .current_dir(&cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("启动 Deck 命令失败: {error}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() { format!("deck {} 退出码 {}", args.join(" "), output.status) } else { stderr });
+    }
+
+    Ok(extract_json_output(&stdout))
+}
+
+/// CLI 在 JSON 前会输出日志行（如 `info: Deck.Console[0]`），其中可能含 `[`。
+/// 因此按行扫描，只接受"行首即为 { 或 [" 的位置作为 JSON 起点。
+fn extract_json_output(stdout: &str) -> String {
+    let mut offset = 0usize;
+    for line in stdout.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            let leading = line.len() - trimmed.len();
+            return stdout[offset + leading..].to_string();
+        }
+        offset += line.len();
+    }
+    stdout.to_string()
+}
+
 #[tauri::command]
 async fn run_deck(
     state: tauri::State<'_, AppState>,
@@ -619,6 +948,64 @@ fn cancel_operation(state: tauri::State<'_, AppState>, operation_id: String) -> 
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// 检查更新：Rust 侧发 HTTPS 请求，避免 WebView fetch 受 CSP / 代理影响。
+/// App Store 构建由 channel=appstore 接管，不查 GitHub。
+#[tauri::command]
+fn check_update(current: String, channel: String) -> Result<serde_json::Value, String> {
+    // CLI 返回形如 "deck 1.1.0"，先剥离非数字前缀再比较。
+    let current = current.trim().trim_start_matches(|c: char| !c.is_ascii_digit()).to_string();
+    if channel == "appstore" {
+        return Ok(serde_json::json!({
+            "channel": "appstore", "current": current, "latest": "", "tag": "",
+            "notes": "", "publishedAt": "", "downloadPage": "", "hasUpdate": false
+        }));
+    }
+
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("deck-desktop")
+        .build()
+        .map_err(|e| format!("HTTP 客户端初始化失败: {e}"))?;
+    let response = client
+        .get("https://api.github.com/repos/chatterzhao/deck/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|e| format!("请求失败: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub API 返回 {}", response.status()));
+    }
+    let body: serde_json::Value = response.json().map_err(|e| format!("解析失败: {e}"))?;
+    let tag = body.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let latest = tag.trim_start_matches('v').to_string();
+    let page = body.get("html_url").and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/chatterzhao/deck/releases/latest").to_string();
+    Ok(serde_json::json!({
+        "channel": "github",
+        "current": current,
+        "latest": latest,
+        "tag": tag,
+        "notes": body.get("body").and_then(|v| v.as_str()).unwrap_or(""),
+        "publishedAt": body.get("published_at").and_then(|v| v.as_str()).unwrap_or(""),
+        "downloadPage": page,
+        "hasUpdate": !latest.is_empty() && compare_versions(&latest, &current) > 0
+    }))
+}
+
+fn compare_versions(a: &str, b: &str) -> i32 {
+    let parse = |v: &str| -> Vec<i32> {
+        v.trim_start_matches(|c: char| !c.is_ascii_digit())
+            .split(['.', '-'])
+            .map(|part| part.parse::<i32>().unwrap_or(0))
+            .collect()
+    };
+    let (pa, pb) = (parse(a), parse(b));
+    for i in 0..pa.len().max(pb.len()) {
+        let diff = pa.get(i).copied().unwrap_or(0) - pb.get(i).copied().unwrap_or(0);
+        if diff != 0 { return diff; }
+    }
+    0
 }
 
 #[tauri::command]
@@ -774,6 +1161,86 @@ mod tests {
     }
 
     #[test]
+    fn scan_resources_reads_legacy_key_value_metadata() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("demo-dev");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            "IMAGE_NAME=demo-dev\nSOURCE_CONFIG=demo-custom\nENGINE=kiri\nCONTAINER_NAME=demo-container\nBUILD_STATUS=Running\nCREATED_AT=2026-12-02T01:00:00Z\n",
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].container_name.as_deref(), Some("demo-container"));
+        assert_eq!(resources[0].source_config.as_deref(), Some("demo-custom"));
+        assert_eq!(resources[0].build_status.as_deref(), Some("Running"));
+        assert_eq!(resources[0].engine.as_deref(), Some("kiri"));
+        assert_eq!(resources[0].created_at.as_deref(), Some("2026-12-02T01:00:00Z"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_resources_reads_canonical_metadata_with_format_marker() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("demo-build");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            r#"{"format":"deck-image-metadata","schemaVersion":1,"imageName":"demo-build","sourceConfig":"demo-custom","engine":"docker","buildStatus":2,"projectRoot":"/tmp/project"}"#,
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].source_config.as_deref(), Some("demo-custom"));
+        assert_eq!(resources[0].build_status.as_deref(), Some("Built"));
+        assert_eq!(resources[0].engine.as_deref(), Some("docker"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_resources_rejects_unknown_schema_version() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("future-build");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            r#"{"format":"deck-image-metadata","schemaVersion":2,"sourceConfig":"future-custom","buildStatus":3}"#,
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].source_config, None);
+        assert_eq!(resources[0].build_status, None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_resources_rejects_unknown_metadata_format() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("unknown-format");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            r#"{"format":"something-else","schemaVersion":1,"sourceConfig":"unknown-custom","buildStatus":3}"#,
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].source_config, None);
+        assert_eq!(resources[0].build_status, None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn inspect_project_root_detects_vcs_and_deck_state() {
         let root = std::env::temp_dir().join(format!("deck-root-test-{}", Uuid::new_v4()));
         let nested = root.join("src").join("app");
@@ -846,6 +1313,99 @@ mod tests {
         assert!(write_config_file(root_text.clone(), "images".into(), "demo".into(), ".env".into(), "x".into()).is_err());
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parse_template_source_defaults_to_official_repository() {
+        let root = std::env::temp_dir().join(format!("deck-source-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".deck")).unwrap();
+
+        let source = parse_template_source(&root);
+        assert_eq!(source.repository, DEFAULT_REPOSITORY);
+        assert_eq!(source.branch, "main");
+        assert!(source.official);
+        assert!(!source.configured);
+        assert!(!source.custom);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parse_template_source_recognizes_custom_repository() {
+        let root = std::env::temp_dir().join(format!("deck-source-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".deck")).unwrap();
+        fs::write(
+            root.join(".deck").join("config.json"),
+            r#"{"remoteTemplates":{"repository":"https://gitee.com/my-team/env-templates.git","branch":"prod","cacheTtl":"12h","autoUpdate":false},"registry":{"preferredMirror":"x"}}"#,
+        )
+        .unwrap();
+
+        let source = parse_template_source(&root);
+        assert_eq!(source.repository, "https://gitee.com/my-team/env-templates.git");
+        assert_eq!(source.branch, "prod");
+        assert_eq!(source.cache_ttl, "12h");
+        assert!(!source.auto_update);
+        assert!(source.custom);
+        assert!(!source.official);
+        assert!(source.configured);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn save_template_source_preserves_other_config_fields() {
+        let root = std::env::temp_dir().join(format!("deck-source-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join(".deck")).unwrap();
+        fs::write(
+            root.join(".deck").join("config.json"),
+            r#"{"remoteTemplates":{"repository":"old","branch":"main"},"registry":{"preferredMirror":"docker.m.daocloud.io"}}"#,
+        )
+        .unwrap();
+
+        let root_text = root.to_string_lossy().to_string();
+        let updated = save_template_source(
+            root_text.clone(),
+            "  https://gitee.com/my-team/env.git  ".into(),
+            "release/1.0".into(),
+        )
+        .unwrap();
+        assert_eq!(updated.repository, "https://gitee.com/my-team/env.git");
+        assert_eq!(updated.branch, "release/1.0");
+        assert!(updated.custom);
+
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(".deck").join("config.json")).unwrap()).unwrap();
+        assert_eq!(saved["registry"]["preferredMirror"], "docker.m.daocloud.io");
+
+        assert!(save_template_source(root_text, "not a url".into(), "main".into()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn repository_url_validation_accepts_git_transports_only() {
+        assert!(is_valid_repository("https://gitee.com/a/b.git"));
+        assert!(is_valid_repository("http://example.com/b.git"));
+        assert!(is_valid_repository("git@gitee.com:a/b.git"));
+        assert!(is_valid_repository("ssh://git@example.com/a/b.git"));
+        assert!(!is_valid_repository("rm -rf /"));
+        assert!(!is_valid_repository(""));
+        assert!(!is_valid_repository("https://a/b\nmalicious"));
+    }
+
+    #[test]
+    fn json_output_skips_cli_log_prefix() {
+        let stdout = "2026-12-01 info: Deck.Console[0]\n      called\n{\n  \"success\": true\n}\n";
+        let extracted = extract_json_output(stdout);
+        assert!(extracted.starts_with('{'));
+        assert!(serde_json::from_str::<serde_json::Value>(&extracted).is_ok());
+    }
+
+    #[test]
+    fn json_output_handles_array_and_log_brackets() {
+        let stdout = "info: X[12]\n[{\"id\":\"a\"}]\n";
+        let extracted = extract_json_output(stdout);
+        assert!(extracted.starts_with('['));
+        assert!(serde_json::from_str::<serde_json::Value>(&extracted).is_ok());
     }
 
     #[test]

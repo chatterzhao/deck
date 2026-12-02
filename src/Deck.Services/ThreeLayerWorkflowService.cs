@@ -1,5 +1,6 @@
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
+using Deck.Core.Serialization;
 using Microsoft.Extensions.Logging;
 
 namespace Deck.Services;
@@ -150,6 +151,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = Environment.UserName,
                 SourceConfig = customDir,
+                ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory()),
                 BuildStatus = buildResult.Success ? BuildStatus.Built : BuildStatus.Failed,
                 LastStarted = buildResult.Success ? DateTime.UtcNow : null
             };
@@ -287,17 +289,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
         try
         {
             var metadataFile = Path.Combine(imageDir, ".deck-metadata");
-            var lines = new[]
-            {
-                $"IMAGE_NAME={metadata.ImageName}",
-                $"CREATED_AT={metadata.CreatedAt:yyyy-MM-ddTHH:mm:ssZ}",
-                $"CREATED_BY={metadata.CreatedBy}",
-                $"SOURCE_CONFIG={metadata.SourceConfig}",
-                $"BUILD_STATUS={metadata.BuildStatus}",
-                $"LAST_STARTED={metadata.LastStarted?.ToString("yyyy-MM-ddTHH:mm:ssZ") ?? ""}"
-            };
-            
-            await _fileSystemService.WriteTextFileAsync(metadataFile, string.Join(Environment.NewLine, lines));
+            await _fileSystemService.WriteTextFileAsync(metadataFile, ImageMetadataFile.Serialize(metadata));
             _logger.LogDebug("已更新镜像元数据: {ImageDir}", imageDir);
         }
         catch (Exception ex)
@@ -318,47 +310,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
             }
 
             var content = await _fileSystemService.ReadTextFileAsync(metadataFile);
-            if (content == null) return null;
-            
-            var lines = content.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
-            
-            var metadata = new ImageMetadata { ImageName = "" };
-            
-            foreach (var line in lines)
-            {
-                var parts = line.Split('=', 2);
-                if (parts.Length != 2) continue;
-                
-                var key = parts[0].Trim();
-                var value = parts[1].Trim();
-                
-                switch (key)
-                {
-                    case "IMAGE_NAME":
-                        metadata.ImageName = value;
-                        break;
-                    case "CREATED_AT":
-                        if (DateTime.TryParse(value, out var createdAt))
-                            metadata.CreatedAt = createdAt;
-                        break;
-                    case "CREATED_BY":
-                        metadata.CreatedBy = value;
-                        break;
-                    case "SOURCE_CONFIG":
-                        metadata.SourceConfig = value;
-                        break;
-                    case "BUILD_STATUS":
-                        if (Enum.TryParse<BuildStatus>(value, out var buildStatus))
-                            metadata.BuildStatus = buildStatus;
-                        break;
-                    case "LAST_STARTED":
-                        if (DateTime.TryParse(value, out var lastStarted))
-                            metadata.LastStarted = lastStarted;
-                        break;
-                }
-            }
-
-            return metadata;
+            return ImageMetadataFile.Deserialize(content);
         }
         catch (Exception ex)
         {

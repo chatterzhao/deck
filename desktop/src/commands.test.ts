@@ -1,53 +1,58 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildCustomCleanArgs,
-  buildCustomCreateArgs,
-  buildCustomEditArgs,
-  buildImagesInfoArgs,
-  buildImageCleanArgs,
-  buildLifecycleArgs,
-  buildPsArgs,
-  buildStartArgs,
+  buildStartArgs, buildLifecycleArgs, buildCustomCleanArgs,
+  buildRepoListArgs, buildRepoAddArgs, buildRepoCommitArgs, buildRepoReadArgs,
+  buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs, buildCustomLineageArgs,
+  buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs,
 } from "./commands";
 
-describe("desktop Deck command construction", () => {
-  it("builds an image start command", () => {
+describe("commands", () => {
+  it("builds start args for each layer", () => {
     expect(buildStartArgs("image", "demo-dev", "podman")).toEqual([
       "start", "--target", "image:demo-dev", "--engine", "podman",
       "--environment", "dev", "--yes", "--no-interactive",
     ]);
+    expect(buildStartArgs("custom", "mine", "docker")).toContain("config:mine");
+    expect(buildStartArgs("template", "nodejs", "podman")).toContain("--workflow");
   });
 
-  it("builds a custom start command", () => {
-    expect(buildStartArgs("custom", "my-node", "docker")[2]).toBe("config:my-node");
+  it("builds lifecycle and clean args", () => {
+    expect(buildLifecycleArgs("stop", "demo", "podman")).toEqual(["stop", "demo", "--engine", "podman"]);
+    expect(buildCustomCleanArgs("mine")).toEqual(["custom", "clean", "mine", "--yes"]);
   });
 
-  it("adds editable workflow for templates", () => {
-    expect(buildStartArgs("template", "dotnet", "kiri")).toContain("editable");
+  it("builds repository commands with json output", () => {
+    expect(buildRepoListArgs()).toEqual(["templates", "repo", "list", "--json"]);
+    expect(buildRepoAddArgs("https://gitee.com/a/b.git", "dev", "/tmp/x")).toEqual([
+      "templates", "repo", "add", "https://gitee.com/a/b.git", "--branch", "dev", "--json", "--path", "/tmp/x",
+    ]);
+    expect(buildRepoReadArgs("id", "tpl", "Dockerfile")).toEqual([
+      "templates", "repo", "read", "id", "--template", "tpl", "--file", "Dockerfile", "--json",
+    ]);
+    expect(buildRepoCommitArgs("id", "tpl", "msg", true)).toContain("--push");
   });
 
-  it("builds lifecycle commands without shell concatenation", () => {
-    expect(buildLifecycleArgs("logs", "demo dev", "docker")).toEqual([
-      "logs", "demo dev", "--engine", "docker",
+  it("builds distinct container vs snapshot deletion commands", () => {
+    expect(buildRmArgs("deck_demo", "podman", false)).toEqual([
+      "rm", "deck_demo", "--force", "--engine", "podman",
+    ]);
+    expect(buildRmArgs("deck_demo", "docker", true)).toContain("--remove-image");
+    expect(buildImagesCleanArgs("demo-build", "podman", false)).toEqual([
+      "images", "clean", "--name", "demo-build", "--yes", "--engine", "podman",
+    ]);
+    expect(buildImagesCleanArgs("demo-build", "podman", true)).toContain("--config-only");
+  });
+
+  it("builds snapshot-only command for the split flow", () => {
+    expect(buildImagesCreateArgs("demo", "podman")).toEqual([
+      "images", "create", "demo", "--engine", "podman",
     ]);
   });
 
-  it("builds noninteractive cleanup commands", () => {
-    expect(buildImageCleanArgs("demo-dev", "podman")).toEqual([
-      "images", "clean", "--name", "demo-dev", "--yes", "--engine", "podman",
-    ]);
-    expect(buildCustomCleanArgs("my-node")).toEqual(["custom", "clean", "my-node", "--yes"]);
-  });
-
-  it("builds read-only inspection commands", () => {
-    expect(buildPsArgs("podman")).toEqual(["ps", "--all", "--engine", "podman"]);
-    expect(buildImagesInfoArgs("demo-dev")).toEqual(["images", "info", "demo-dev"]);
-    expect(buildCustomEditArgs("my-node")).toEqual(["custom", "edit", "my-node"]);
-  });
-
-  it("uses the template name as the custom create filter", () => {
-    expect(buildCustomCreateArgs("my-node", "nodejs-default")).toEqual([
-      "custom", "create", "my-node", "nodejs-default",
-    ]);
+  it("builds custom, drift, lineage and template-use commands", () => {
+    expect(buildCustomInitArgs("my-service")).toEqual(["custom", "init", "my-service"]);
+    expect(buildDriftArgs("/demo")).toEqual(["templates", "drift", "--project", "/demo", "--json"]);
+    expect(buildCustomLineageArgs("/demo")).toEqual(["custom", "lineage", "--project", "/demo", "--json"]);
+    expect(buildTemplateUseArgs("mine", "nodejs-default")).toEqual(["custom", "create", "mine", "nodejs-default"]);
   });
 });

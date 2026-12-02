@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Services;
@@ -316,12 +317,21 @@ public class ThreeLayerWorkflowServiceTests
             BuildStatus = BuildStatus.Built
         };
 
+        string? written = null;
+        _fileSystemMock.Setup(f => f.WriteTextFileAsync(It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<string, string>((_, content) => written = content)
+            .ReturnsAsync(true);
+
         await _service.UpdateImageMetadataAsync(imageDir, metadata);
 
         _fileSystemMock.Verify(f => f.WriteTextFileAsync(
             Path.Combine(imageDir, ".deck-metadata"),
             It.IsAny<string>()
         ), Times.Once);
+        written.Should().NotBeNull();
+        using var document = JsonDocument.Parse(written!);
+        document.RootElement.GetProperty("format").GetString().Should().Be("deck-image-metadata");
+        document.RootElement.GetProperty("schemaVersion").GetInt32().Should().Be(1);
     }
 
     [Fact]
@@ -358,6 +368,53 @@ public class ThreeLayerWorkflowServiceTests
         result.CreatedBy.Should().Be("tester");
         result.BuildStatus.Should().Be(BuildStatus.Built);
         result.LastStarted.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ReadImageMetadata_JsonFile_ShouldParseCorrectly()
+    {
+        // DirectoryManagementService 写的是 JSON；ThreeLayer 读取端不能因格式不同而丢失血缘。
+        var imageDir = "/path/to/image";
+        var content = """
+            {"imageName":"json-image","sourceConfig":"json-custom","projectRoot":"/tmp/proj","engine":"docker","buildStatus":3,"createdAt":"2026-12-02T01:00:00Z"}
+            """;
+
+        _fileSystemMock.Setup(f => f.FileExists(Path.Combine(imageDir, ".deck-metadata"))).Returns(true);
+        _fileSystemMock.Setup(f => f.ReadTextFileAsync(Path.Combine(imageDir, ".deck-metadata")))
+            .ReturnsAsync(content);
+
+        var result = await _service.ReadImageMetadataAsync(imageDir);
+
+        result.Should().NotBeNull();
+        result!.ImageName.Should().Be("json-image");
+        result.SourceConfig.Should().Be("json-custom");
+        result.ProjectRoot.Should().Be("/tmp/proj");
+        result.Engine.Should().Be("docker");
+        result.BuildStatus.Should().Be(BuildStatus.Running);
+    }
+
+    [Fact]
+    public async Task ReadImageMetadata_LegacyFile_ShouldParseEngineAndContainer()
+    {
+        var imageDir = "/path/to/image";
+        var content = """
+            IMAGE_NAME=legacy-image
+            SOURCE_CONFIG=legacy-custom
+            ENGINE=kiri
+            CONTAINER_NAME=legacy-container
+            BUILD_STATUS=Running
+            """;
+
+        _fileSystemMock.Setup(f => f.FileExists(Path.Combine(imageDir, ".deck-metadata"))).Returns(true);
+        _fileSystemMock.Setup(f => f.ReadTextFileAsync(Path.Combine(imageDir, ".deck-metadata")))
+            .ReturnsAsync(content);
+
+        var result = await _service.ReadImageMetadataAsync(imageDir);
+
+        result.Should().NotBeNull();
+        result!.Engine.Should().Be("kiri");
+        result.ContainerName.Should().Be("legacy-container");
+        result.BuildStatus.Should().Be(BuildStatus.Running);
     }
 
     #endregion

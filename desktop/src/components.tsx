@@ -128,22 +128,3 @@ export function FileEditor({
     </div>
   );
 }
-
-export function TerminalHint({
-  command,
-  onSend,
-}: {
-  command: string;
-  onSend: () => void;
-}) {
-  return (
-    <div className="terminal-hint">
-      <div>
-        <strong>需在终端执行</strong>
-        <p>Deck CLI 未封装此操作，桌面端不代为执行。</p>
-      </div>
-      <code>{command}</code>
-      <button className="secondary" onClick={onSend}>发送到终端</button>
-    </div>
-  );
-}

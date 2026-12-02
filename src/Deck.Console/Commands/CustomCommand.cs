@@ -166,6 +166,50 @@ public class CustomCommand
         }
     }
 
+    /// <summary>
+    /// 不依赖模板创建 custom：用于用户没有合适模板、想直接手写容器配置的场景。
+    /// </summary>
+    public async Task<bool> ExecuteInitAsync(string? configName)
+    {
+        try
+        {
+            _consoleDisplay.ShowInfo("🆕 创建独立自定义配置（不使用模板）");
+            if (string.IsNullOrWhiteSpace(configName))
+            {
+                configName = await _interactiveSelection.ShowInputAsync(
+                    "请输入配置名称", "my-service", name =>
+                        !string.IsNullOrWhiteSpace(name)
+                        && name is not ("." or "..")
+                        && !name.Any(char.IsWhiteSpace)
+                        && !name.Contains('/') && !name.Contains('\\'));
+            }
+            if (string.IsNullOrWhiteSpace(configName))
+            {
+                _consoleDisplay.ShowInfo("已取消创建操作");
+                return true;
+            }
+
+            var created = await _directoryManagement.CreateCustomWithoutTemplateAsync(configName.Trim());
+            if (!created)
+            {
+                _consoleDisplay.ShowError($"❌ 创建失败：名称不合法或配置已存在 '{configName}'");
+                return false;
+            }
+
+            var customPath = _directoryManagement.GetCustomConfigPath(configName.Trim());
+            _consoleDisplay.ShowSuccess($"✅ 已创建独立配置: {configName}");
+            _consoleDisplay.ShowInfo($"   路径: {customPath}");
+            _consoleDisplay.ShowInfo("💡 已生成最小 Dockerfile / compose.yaml / .env，请按需要改写后执行 deck start");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Custom init command execution failed");
+            _consoleDisplay.ShowError($"❌ 创建配置失败: {ex.Message}");
+            return false;
+        }
+    }
+
     public async Task<bool> ExecuteEditAsync(string? configName, bool open = false)
     {
         try

@@ -726,6 +726,47 @@ public class DirectoryManagementServiceIntegrationTests : IDisposable
         _output.WriteLine("✓ 集成测试: 验证真实目录结构");
     }
 
+    /// <summary>
+    /// images create 分步流程的底层链路：Custom → 快照目录 + JSON 元数据（含引擎），且可幂等读取。
+    /// </summary>
+    [Fact]
+    public async Task CreateImageSnapshot_FromCustom_ShouldWriteMetadataWithEngine()
+    {
+        // Arrange
+        await _service.InitializeDeckDirectoryAsync(_testDirectory);
+        var customDir = _service.GetCustomConfigPath("demo");
+        Directory.CreateDirectory(customDir);
+        await File.WriteAllTextAsync(Path.Combine(customDir, "Dockerfile"), "FROM alpine\n");
+        await File.WriteAllTextAsync(Path.Combine(customDir, "compose.yaml"), "services: {}\n");
+        await File.WriteAllTextAsync(Path.Combine(customDir, ".env"), "PROJECT_NAME=demo\n");
+
+        // Act — 只生成快照，不构建、不启动（images create 的核心行为）
+        var imageName = _service.GenerateImageName("demo");
+        var imageDir = await _service.CreateImageFromCustomAsync(imageName, customDir);
+        var metadata = await _service.GetImageMetadataAsync(imageName) ?? new ImageMetadata();
+        metadata.ImageName = imageName;
+        metadata.CreatedAt = DateTime.UtcNow;
+        metadata.CreatedBy = "deck";
+        metadata.SourceConfig = customDir;
+        metadata.ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory());
+        metadata.BuildStatus = BuildStatus.Prepared;
+        metadata.Engine = "podman";
+        await _service.SaveImageMetadataAsync(metadata);
+
+        // Assert
+        Assert.Equal("demo-build", imageName);
+        Assert.True(File.Exists(Path.Combine(imageDir, "Dockerfile")));
+        Assert.True(File.Exists(Path.Combine(imageDir, ".deck-source.json")) || File.Exists(Path.Combine(imageDir, ".env")));
+
+        var reloaded = await _service.GetImageMetadataAsync(imageName);
+        Assert.NotNull(reloaded);
+        Assert.Equal("podman", reloaded!.Engine);
+        Assert.Equal(BuildStatus.Prepared, reloaded.BuildStatus);
+        Assert.Equal(Path.GetFullPath(Directory.GetCurrentDirectory()), reloaded.ProjectRoot);
+
+        _output.WriteLine("✓ 集成测试: images create 分步生成快照与元数据");
+    }
+
     [Fact]
     public async Task GetThreeLayerOptionsAsync_WithRealDirectories_ShouldWork()
     {
