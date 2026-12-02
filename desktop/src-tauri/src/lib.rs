@@ -232,6 +232,7 @@ pub fn run() {
             deck_info,
             load_settings,
             save_settings,
+            read_ssh_aliases,
             scan_project,
             inspect_project_root,
             save_template_source,
@@ -498,6 +499,40 @@ fn scan_resources(directory: &Path, kind: &str) -> Vec<ResourceInfo> {
 struct TemplateMeta {
     #[serde(default)]
     tags: Vec<String>,
+}
+
+/// 只读 ~/.ssh/config 中的 Host / HostName 映射，供仓库地址智能选择。
+/// 明确不读取 IdentityFile、证书或任何密钥内容。
+#[tauri::command]
+fn read_ssh_aliases() -> Vec<serde_json::Value> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = Path::new(&home).join(".ssh").join("config");
+    let text = match fs::read_to_string(&path) {
+        Ok(value) => value,
+        Err(_) => return Vec::new(),
+    };
+    let mut aliases: Vec<serde_json::Value> = Vec::new();
+    let mut current: Option<String> = None;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let mut parts = line.split_whitespace();
+        let key = parts.next().unwrap_or("").to_ascii_lowercase();
+        let value = parts.collect::<Vec<_>>().join(" ");
+        if key == "host" {
+            // 一个 Host 可能列出多个别名，只取非通配符的第一个作为展示名。
+            if let Some(alias) = value.split_whitespace().find(|item| !item.contains('*') && !item.contains('?')) {
+                current = Some(alias.to_string());
+            } else {
+                current = None;
+            }
+        } else if key == "hostname" {
+            if let Some(alias) = current.take() {
+                aliases.push(serde_json::json!({ "alias": alias, "hostname": value }));
+            }
+        }
+    }
+    aliases
 }
 
 fn read_template_tags(directory: &Path) -> Vec<String> {
