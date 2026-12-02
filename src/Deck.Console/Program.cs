@@ -1036,6 +1036,54 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
     
     // custom clean 子命令
     var customCleanConfigNameArg = new Argument<string?>("config-name") { Description = "配置名称 (可选)", Arity = ArgumentArity.ZeroOrOne };
+    // custom import：把项目根目录已有的 Dockerfile/compose/.env 导入为可编辑 Custom。
+    // 用于「用户已有容器配置，想用 Deck 管理」的接管流程：根目录配置 → custom → images → 容器。
+    var customImportNameArg = new Argument<string>("config-name") { Description = "导入后的 Custom 名称" };
+    var customImportFromOption = new Option<string?>(["--from", "-f"], "源目录，缺省为当前项目根目录") { Arity = ArgumentArity.ZeroOrOne };
+    var customImportJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var customImportCommand = new Command("import", "从项目根目录已有配置导入为 Custom")
+    {
+        customImportNameArg, customImportFromOption, customImportJsonOption
+    };
+    customImportCommand.SetHandler(async (string configName, string? from, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var lineage = services.GetRequiredService<ICustomLineageService>();
+        var source = Path.GetFullPath(from ?? Directory.GetCurrentDirectory());
+        var required = new[] { ".env", "compose.yaml", "Dockerfile" };
+        var missing = required.Where(file => !File.Exists(Path.Combine(source, file))).ToList();
+        if (missing.Count > 0)
+        {
+            display.ShowError($"源目录缺少必需文件: {string.Join(", ", missing)}（位于 {source}）");
+            if (json) Console.WriteLine("{\"success\":false}");
+            Environment.Exit(1);
+            return;
+        }
+        var customDir = directory.GetCustomConfigPath(configName);
+        if (Directory.Exists(customDir))
+        {
+            display.ShowError($"Custom 已存在: {customDir}");
+            if (json) Console.WriteLine("{\"success\":false}");
+            Environment.Exit(1);
+            return;
+        }
+        Directory.CreateDirectory(customDir);
+        foreach (var file in required) File.Copy(Path.Combine(source, file), Path.Combine(customDir, file), false);
+        await lineage.WriteSourceAsync(customDir, new CustomSourceInfo
+        {
+            Template = string.Empty,
+            Repository = string.Empty,
+            SourceHash = lineage.ComputeDirectoryHash(customDir),
+            CreatedAt = DateTimeOffset.UtcNow.ToString("o"),
+        });
+        display.ShowSuccess($"已导入 Custom: {configName}");
+        display.ShowInfo($"来源: {source}");
+        display.ShowInfo($"💡 使用 'deck start --target config:{configName}' 生成 images 并启动容器");
+        if (json) Console.WriteLine("{\"success\":true}");
+    }, customImportNameArg, customImportFromOption, customImportJsonOption);
+    customCommand.AddCommand(customImportCommand);
+
     var customCleanYesOption = new Option<bool>(["--yes", "-y"], "跳过删除确认");
     var cleanCommand = new Command("clean", "清理自定义配置")
     {
@@ -1355,6 +1403,59 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
     }, repoJsonOption, (Argument<string>)repoCommitCommand.Arguments.Single(),
        repoCommitTemplateOption, repoCommitMessageOption, repoCommitPushOption);
     repoCommand.AddCommand(repoCommitCommand);
+
+    // templates publish：把项目 Custom 发布为自有仓库的模板（反向血缘：custom → template）。
+    // 官方仓库只读，明确拒绝；用户自有仓库可复制后由用户决定是否 add/commit/push。
+    var publishCustomArg = new Argument<string>("custom-name") { Description = "要发布的 Custom 名称" };
+    var publishRepoOption = new Option<string>("--repo", "目标自有仓库 id") { IsRequired = true };
+    var publishNameOption = new Option<string?>("--name", "发布后的模板名，缺省与 Custom 同名") { Arity = ArgumentArity.ZeroOrOne };
+    var publishCommitOption = new Option<string?>("--message", "提供则自动 add+commit（否则仅复制文件）") { Arity = ArgumentArity.ZeroOrOne };
+    var publishPushOption = new Option<bool>("--push", "提交后推送");
+    var publishJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var publishCommand = new Command("publish", "把 Custom 发布为自有仓库模板")
+    {
+        publishCustomArg, publishRepoOption, publishNameOption, publishCommitOption, publishPushOption, publishJsonOption
+    };
+    publishCommand.SetHandler(async (string customName, string repoId, string? templateName, string? message, bool push, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var repoService = services.GetRequiredService<ITemplateRepositoryService>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var index = await repoService.LoadIndexAsync();
+        var repo = index.Repositories.FirstOrDefault(item => item.Id == repoId);
+        if (repo == null) { display.ShowError($"仓库不存在: {repoId}"); Environment.Exit(1); return; }
+        if (repo.Official)
+        {
+            display.ShowError("官方模板仓库只读，不能发布用户的 Custom。请配置自己的仓库后重试。");
+            Environment.Exit(1);
+            return;
+        }
+        var customDir = directory.GetCustomConfigPath(customName);
+        if (!Directory.Exists(customDir)) { display.ShowError($"Custom 不存在: {customDir}"); Environment.Exit(1); return; }
+        var name = string.IsNullOrWhiteSpace(templateName) ? customName : templateName.Trim();
+        var templateDir = Path.Combine(repo.Path ?? string.Empty, "templates", name);
+        if (Directory.Exists(templateDir)) { display.ShowError($"模板已存在: {templateDir}"); Environment.Exit(1); return; }
+        Directory.CreateDirectory(templateDir);
+        foreach (var file in Directory.EnumerateFiles(customDir, "*", SearchOption.AllDirectories))
+        {
+            var fileName = Path.GetFileName(file);
+            if (fileName == ".deck-source.json" || fileName == ".deck-metadata") continue;
+            var relative = Path.GetRelativePath(customDir, file);
+            var target = Path.Combine(templateDir, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: false);
+        }
+        display.ShowSuccess($"已把 Custom '{customName}' 发布为模板 '{name}'（仓库 {repo.Id}）");
+        display.ShowInfo($"模板目录: {templateDir}");
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            var result = await repoService.CommitAsync(repoId, name, message, push, CancellationToken.None);
+            foreach (var line in result.Logs) display.ShowInfo($"  {line}");
+        }
+        else display.ShowInfo("💡 如需提交，使用 'deck templates repo commit <id> --template <name> --message <msg> [--push]'");
+        if (json) Console.WriteLine("{\"success\":true}");
+    }, publishCustomArg, publishRepoOption, publishNameOption, publishCommitOption, publishPushOption, publishJsonOption);
+    repoCommand.AddCommand(publishCommand);
 
     var repoReadCommand = new Command("read", "读取模板文件")
     {
