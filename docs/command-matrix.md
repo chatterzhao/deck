@@ -33,17 +33,20 @@
 | `custom edit` | 名称、`--open` | 显示路径或用默认程序打开 | 默认只读；`--open` 才启动系统应用 |
 | `custom clean` | 名称、`--yes` | 删除 Custom 配置 | 路径边界检查；`--yes` 仅用于明确目标自动化 |
 | `custom init` | 名称（可选） | 不依赖模板直接创建 Custom | 生成最小 Dockerfile / compose.yaml / .env；重名阻止 |
+| `custom import` | 配置名、`--from`、`--json` | 从项目根目录已有配置导入为 Custom | 已存在则拒绝；只复制不删除根目录文件 |
 | `custom lineage` | 名称（可选）、`--project`、`--json` | Custom 与上游的一致性报告 | 只读；目录内容哈希，改名不算修改 |
 | `templates list` | 无 | 模板列表 | 只读本地模板目录 |
 | `templates config` | 无 | 仓库、分支、缓存配置 | 读取配置 |
 | `templates update` | 无 | 从配置仓库更新模板 | 配置分支浅克隆、稀疏检出、重试与临时目录清理 |
 | `templates sync` | 无 | 同 update | 强制同步别名 |
 | `templates clean` | `--yes` | 清理本地模板缓存 | 默认确认；不影响 Custom/Images |
+| `templates adopt` | 模板名、`--from`、`--json` | 把根目录已有容器配置接管为项目内模板 | 已存在则拒绝；只复制不删除根目录文件 |
 | `templates drift` | `--project`、`--json` | Custom 与 Images 快照的逐文件差异 | 只读；不提供覆盖动作 |
 | `templates repo add` | 仓库地址、`--branch`、`--path`、`--json` | 克隆并登记工作副本到 `~/.deck/repos/` | 官方仓库只读；重名与非空目录拒绝覆盖 |
 | `templates repo list/status/templates/read` | 仓库 id、`--json` | 工作副本状态、模板与文件 | 只读；官方只读 |
 | `templates repo pull` | 仓库 id、`--json` | 拉取最新模板 | `--ff-only`，本地未推送时需人工处理 |
 | `templates repo commit` | 仓库 id、`--template`、`--message`、`--push`、`--json` | 提交模板变更，可选推送 | 官方仓库拒绝；结构化 argv |
+| `templates repo publish` | Custom 名、仓库 id、`--name`、`--message`、`--push`、`--json` | 把 Custom 发布为自有仓库模板 | 官方仓库拒绝；`--message` 才自动提交；`--push` 才推送 |
 | `doctor` | `--engine` | 环境诊断与退出码 | 检查引擎、Compose、磁盘、网络、仓库和目录结构 |
 | `install` | `kiri/podman/docker/auto`、`--yes`、`--no-interactive` | 安装并确认引擎就绪 | 包管理器或 Deck 弹性下载；区分已安装与可用 |
 | `registry test` | 无 | 并行镜像源探测结果 | 网络只读 |

@@ -55,14 +55,20 @@ public static class ImageMetadataFile
     }
 
     /// <summary>
-    /// 判断文件是否需要迁移到规范格式。
+    /// 判断文件是否需要迁移到规范格式；无法解析时返回 false（调用方应先判 null 以计入失败）。
     /// </summary>
     public static bool NeedsMigration(string? text)
     {
         var metadata = Deserialize(text);
-        return metadata is not null
-            && (metadata.Format != CanonicalFormat || metadata.SchemaVersion != CanonicalVersion);
+        return NeedsMigration(metadata);
     }
+
+    /// <summary>
+    /// 判断已解析的元数据是否需要迁移。与字符串重载共用同一判定，避免二次解析造成语义分歧。
+    /// </summary>
+    public static bool NeedsMigration(ImageMetadata? metadata) =>
+        metadata is not null
+        && (metadata.Format != CanonicalFormat || metadata.SchemaVersion != CanonicalVersion);
 
     private static ImageMetadata? ParseKeyValue(string text)
     {

@@ -102,6 +102,21 @@ public class ImageMetadataFileTests
     }
 
     [Fact]
+    public void UnparseableMetadata_IsReportedAsFailed_NotSilentlySkipped()
+    {
+        // migrate 契约：无法解析的快照必须计入 Failed 并逐个报错，不能静默归入 Skipped。
+        // 判定顺序由 CLI handler 保证：先 Deserialize 判 null，再调用 NeedsMigration(metadata)。
+        foreach (var broken in new[] { "not metadata at all", "!!!", "{ broken json" })
+        {
+            var metadata = ImageMetadataFile.Deserialize(broken);
+
+            metadata.Should().BeNull();
+            // 对象重载对 null 返回 false，因此必须先判 null 才能正确计入 Failed。
+            ImageMetadataFile.NeedsMigration(metadata).Should().BeFalse();
+        }
+    }
+
+    [Fact]
     public void SerializeThenDeserialize_ShouldPreserveFields()
     {
         var original = new ImageMetadata

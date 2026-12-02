@@ -774,18 +774,21 @@ static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
                 if (!File.Exists(metadataPath)) continue;
 
                 var text = await File.ReadAllTextAsync(metadataPath);
-                if (!ImageMetadataFile.NeedsMigration(text))
-                {
-                    result.Skipped++;
-                    continue;
-                }
-
                 var metadata = ImageMetadataFile.Deserialize(text);
                 var name = Path.GetFileName(imageDir);
+
+                // 先判解析失败：无法解析的元数据必须计入 Failed 并逐个报错，
+                // 不能被 NeedsMigration 的 null 分支静默归入 Skipped。
                 if (metadata is null)
                 {
                     result.Failed++;
                     result.Names.Add($"{name}:无法解析");
+                    continue;
+                }
+
+                if (!ImageMetadataFile.NeedsMigration(metadata))
+                {
+                    result.Skipped++;
                     continue;
                 }
 
