@@ -691,6 +691,65 @@ static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
         }
     }, imagesCreateNameArg, imagesCreateEngineOption, imagesCreateJsonOption);
     imagesCommand.AddCommand(createImageCommand);
+
+    // images import 子命令：把项目根目录已有的 Dockerfile/compose/.env 导入为 images 快照。
+    // 面向「已有容器配置、想直接用 Deck」的用户，无需先从模板派生 Custom。
+    var imagesImportNameArg = new Argument<string>("image-name") { Description = "导入后的快照名称" };
+    var imagesImportFromOption = new Option<string?>(["--from", "-f"], "源目录，缺省为当前项目根目录") { Arity = ArgumentArity.ZeroOrOne };
+    var imagesImportEngineOption = new Option<string?>("--engine", "记录到快照的容器引擎") { Arity = ArgumentArity.ZeroOrOne };
+    var imagesImportJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var importImageCommand = new Command("import", "从已有 Dockerfile/compose 导入 images 快照")
+    {
+        imagesImportNameArg, imagesImportFromOption, imagesImportEngineOption, imagesImportJsonOption
+    };
+    importImageCommand.SetHandler(async (string imageName, string? from, string? engine, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var source = Path.GetFullPath(from ?? Directory.GetCurrentDirectory());
+        var required = new[] { "Dockerfile", "compose.yaml", ".env" };
+        var missing = required.Where(file => !File.Exists(Path.Combine(source, file))).ToList();
+        if (missing.Count > 0)
+        {
+            var message = $"源目录缺少必需文件: {string.Join(", ", missing)}（位于 {source}）";
+            display.ShowError(message);
+            if (json) Console.WriteLine("{\"success\":false,\"error\":" + System.Text.Json.JsonSerializer.Serialize(message) + "}");
+            Environment.Exit(1);
+            return;
+        }
+        var imageDir = directory.GetImageDirectory(imageName);
+        if (Directory.Exists(imageDir))
+        {
+            var message = $"images 快照已存在: {imageName}（未覆盖，请先清理）";
+            display.ShowError(message);
+            if (json) Console.WriteLine("{\"success\":false,\"error\":" + System.Text.Json.JsonSerializer.Serialize(message) + "}");
+            Environment.Exit(1);
+            return;
+        }
+        Directory.CreateDirectory(imageDir);
+        foreach (var file in required)
+            File.Copy(Path.Combine(source, file), Path.Combine(imageDir, file), overwrite: false);
+
+        var metadata = new ImageMetadata
+        {
+            ImageName = imageName,
+            CreatedAt = DateTime.UtcNow,
+            CreatedBy = "deck",
+            SourceConfig = source,
+            ProjectRoot = Path.GetFullPath(Directory.GetCurrentDirectory()),
+            BuildStatus = BuildStatus.Prepared,
+            Engine = string.IsNullOrWhiteSpace(engine) ? null : engine.Trim().ToLowerInvariant(),
+        };
+        await directory.SaveImageMetadataAsync(metadata);
+        if (json) PrintJson(metadata, DeckJsonSerializerContext.Default.ImageMetadata);
+        else
+        {
+            display.ShowSuccess($"已导入 images 快照: {imageName}");
+            display.ShowInfo($"来源: {source}");
+            display.ShowInfo($"💡 使用 'deck start --target image:{imageName}' 构建并启动容器");
+        }
+    }, imagesImportNameArg, imagesImportFromOption, imagesImportEngineOption, imagesImportJsonOption);
+    imagesCommand.AddCommand(importImageCommand);
     
     // images list 子命令
     var listCommand = new Command("list", "列出已构建镜像");
