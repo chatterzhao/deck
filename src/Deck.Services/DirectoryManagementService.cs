@@ -297,10 +297,8 @@ public class DirectoryManagementService : IDirectoryManagementService
                 return null;
             }
 
-            var jsonContent = await File.ReadAllTextAsync(metadataPath);
-            var metadata = JsonSerializer.Deserialize(jsonContent, DeckJsonSerializerContext.Default.ImageMetadata);
-
-            return metadata;
+            var content = await File.ReadAllTextAsync(metadataPath);
+            return ImageMetadataFile.Deserialize(content);
         }
         catch (Exception ex)
         {
@@ -324,9 +322,8 @@ public class DirectoryManagementService : IDirectoryManagementService
             // 确保镜像目录存在
             await _fileSystemService.EnsureDirectoryExistsAsync(imagePath);
 
-            // 序列化并保存元数据
-            var jsonContent = JsonSerializer.Serialize(metadata, DeckJsonSerializerContext.Default.ImageMetadata);
-            await File.WriteAllTextAsync(metadataPath, jsonContent);
+            // 规范格式由 ImageMetadataFile 统一保证，禁止此处自行拼装
+            await File.WriteAllTextAsync(metadataPath, ImageMetadataFile.Serialize(metadata));
 
             _logger.LogDebug("保存镜像元数据: {ImageName}", metadata.ImageName);
         }
@@ -716,6 +713,11 @@ public class DirectoryManagementService : IDirectoryManagementService
     {
         var currentPath = Directory.GetCurrentDirectory();
         return Path.Combine(currentPath, DeckDirName, ImagesDirName, imageName);
+    }
+
+    public string GetImagesRootDirectory()
+    {
+        return Path.Combine(Directory.GetCurrentDirectory(), DeckDirName, ImagesDirName);
     }
 
     /// <summary>读取当前项目 config.json 中配置的模板仓库地址（仅用于血缘记录）。</summary>

@@ -79,4 +79,4 @@ Windows 需 WebView2 Runtime 与 MSVC Build Tools；macOS/Linux 用系统 WebVie
 
 - 画布拖拽布局不跨会话保留。
 - 容器列表不采集端口 / CPU / 内存，实时状态以 `deck ps` 为准。
-- `.deck-metadata` 存在两套写入格式（KEY=VALUE 与 JSON），桌面端仅按 JSON 解析；这是待修的历史问题。
+- `.deck-metadata` 已统一为带 `format` / `schemaVersion` 标识的规范 JSON；旧的无标识 JSON 与 KEY=VALUE 仅只读兼容，可用 `deck images migrate` 升级。未运行迁移的旧快照仍会在桌面端按历史格式解析。

@@ -22,6 +22,9 @@
 | `ps` | `-a/--all`、`--env`、`--engine` | 配置与容器状态列表 | 默认隐藏未创建项；`--all` 显示全部配置 |
 | `rm` | 容器名、`--force`、`--remove-image`、`--all`、`--engine` | 删除 Deck 归属容器 | 命名删除需确认；`--force` 跳过确认；镜像仅在 `--remove-image` 时删除 |
 | `images list` | 无 | Images/Custom/Templates 概览 | 只读文件系统 |
+| `images create` | Custom 名、`--engine`、`--json` | 只生成 images 快照 | 已存在则复用不覆盖；元数据为规范 JSON |
+| `images import` | 快照名、`--from`、`--engine`、`--json` | 导入项目根目录已有容器配置 | 已存在则拒绝；元数据为规范 JSON |
+| `images migrate` | `--dry-run`、`--json` | 把旧 `.deck-metadata` 升级为规范格式 | 只写元数据文件；无法解析的快照逐个报错不静默跳过 |
 | `images info` | 镜像名 | 配置完整性与目录信息 | 只读文件系统 |
 | `images clean` | `--keep`、`--name`、`--yes`、`--dry-run`、`--config-only`、`--engine` | 清理或预览清理结果 | `--keep >= 0`；`--name --yes` 支持无人值守；引擎查询失败时保留配置 |
 | `clean` | `--dry-run`、`--config-only`、`--engine` | 清理选中 Images/Custom 配置 | 无效序号返回非零；Templates 仅给更新建议 |

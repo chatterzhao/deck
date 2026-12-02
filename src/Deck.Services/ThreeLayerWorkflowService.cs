@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Core.Serialization;
@@ -290,19 +289,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
         try
         {
             var metadataFile = Path.Combine(imageDir, ".deck-metadata");
-            var lines = new[]
-            {
-                $"IMAGE_NAME={metadata.ImageName}",
-                $"CREATED_AT={metadata.CreatedAt:yyyy-MM-ddTHH:mm:ssZ}",
-                $"CREATED_BY={metadata.CreatedBy}",
-                $"SOURCE_CONFIG={metadata.SourceConfig}",
-                $"PROJECT_ROOT={metadata.ProjectRoot ?? ""}",
-                $"ENGINE={metadata.Engine ?? ""}",
-                $"BUILD_STATUS={metadata.BuildStatus}",
-                $"LAST_STARTED={metadata.LastStarted?.ToString("yyyy-MM-ddTHH:mm:ssZ") ?? ""}"
-            };
-            
-            await _fileSystemService.WriteTextFileAsync(metadataFile, string.Join(Environment.NewLine, lines));
+            await _fileSystemService.WriteTextFileAsync(metadataFile, ImageMetadataFile.Serialize(metadata));
             _logger.LogDebug("已更新镜像元数据: {ImageDir}", imageDir);
         }
         catch (Exception ex)
@@ -323,71 +310,7 @@ public class ThreeLayerWorkflowService : IThreeLayerWorkflowService
             }
 
             var content = await _fileSystemService.ReadTextFileAsync(metadataFile);
-            if (content == null) return null;
-
-            // 两个写入点共存：DirectoryManagementService 写 JSON，本服务历史上写 KEY=VALUE。
-            // 读取端必须兼容两种格式，否则谁后写谁就会让另一条链路读不到元数据。
-            if (content.TrimStart().StartsWith('{'))
-            {
-                try
-                {
-                    var jsonMetadata = JsonSerializer.Deserialize(content, DeckJsonSerializerContext.Default.ImageMetadata);
-                    if (jsonMetadata != null) return jsonMetadata;
-                }
-                catch (JsonException ex)
-                {
-                    _logger.LogDebug(ex, "镜像元数据不是有效 JSON，回退 KEY=VALUE 解析: {ImageDir}", imageDir);
-                }
-            }
-
-            var lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            
-            var metadata = new ImageMetadata { ImageName = "" };
-            
-            foreach (var line in lines)
-            {
-                var parts = line.Split('=', 2);
-                if (parts.Length != 2) continue;
-                
-                var key = parts[0].Trim();
-                var value = parts[1].Trim();
-                
-                switch (key)
-                {
-                    case "IMAGE_NAME":
-                        metadata.ImageName = value;
-                        break;
-                    case "CREATED_AT":
-                        if (DateTime.TryParse(value, out var createdAt))
-                            metadata.CreatedAt = createdAt;
-                        break;
-                    case "CREATED_BY":
-                        metadata.CreatedBy = value;
-                        break;
-                    case "SOURCE_CONFIG":
-                        metadata.SourceConfig = value;
-                        break;
-                    case "PROJECT_ROOT":
-                        metadata.ProjectRoot = value;
-                        break;
-                    case "ENGINE":
-                        metadata.Engine = value;
-                        break;
-                    case "CONTAINER_NAME":
-                        metadata.ContainerName = value;
-                        break;
-                    case "BUILD_STATUS":
-                        if (Enum.TryParse<BuildStatus>(value, out var buildStatus))
-                            metadata.BuildStatus = buildStatus;
-                        break;
-                    case "LAST_STARTED":
-                        if (DateTime.TryParse(value, out var lastStarted))
-                            metadata.LastStarted = lastStarted;
-                        break;
-                }
-            }
-
-            return metadata;
+            return ImageMetadataFile.Deserialize(content);
         }
         catch (Exception ex)
         {

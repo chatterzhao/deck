@@ -750,7 +750,70 @@ static void AddImagesCommand(RootCommand rootCommand, IServiceProvider services)
         }
     }, imagesImportNameArg, imagesImportFromOption, imagesImportEngineOption, imagesImportJsonOption);
     imagesCommand.AddCommand(importImageCommand);
-    
+
+    // images migrate 子命令：把历史 .deck-metadata（旧 JSON / KEY=VALUE）就地升级为规范格式。
+    // 只动元数据文件，不触碰配置快照内容；失败项逐个列出，不静默跳过。
+    var imagesMigrateDryRunOption = new Option<bool>("--dry-run", "仅报告需要迁移的快照，不写文件");
+    var imagesMigrateJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var migrateMetadataCommand = new Command("migrate", "将 images 元数据升级为规范格式")
+    {
+        imagesMigrateDryRunOption, imagesMigrateJsonOption
+    };
+    migrateMetadataCommand.SetHandler(async (bool dryRun, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        var imagesRoot = directory.GetImagesRootDirectory();
+        var result = new MetadataMigrationResult { DryRun = dryRun };
+
+        if (Directory.Exists(imagesRoot))
+        {
+            foreach (var imageDir in Directory.EnumerateDirectories(imagesRoot).OrderBy(path => path))
+            {
+                var metadataPath = Path.Combine(imageDir, ".deck-metadata");
+                if (!File.Exists(metadataPath)) continue;
+
+                var text = await File.ReadAllTextAsync(metadataPath);
+                if (!ImageMetadataFile.NeedsMigration(text))
+                {
+                    result.Skipped++;
+                    continue;
+                }
+
+                var metadata = ImageMetadataFile.Deserialize(text);
+                var name = Path.GetFileName(imageDir);
+                if (metadata is null)
+                {
+                    result.Failed++;
+                    result.Names.Add($"{name}:无法解析");
+                    continue;
+                }
+
+                if (!dryRun)
+                    await File.WriteAllTextAsync(metadataPath, ImageMetadataFile.Serialize(metadata));
+
+                result.Migrated++;
+                result.Names.Add(name);
+            }
+        }
+
+        if (json)
+        {
+            PrintJson(result, DeckJsonSerializerContext.Default.MetadataMigrationResult);
+            return;
+        }
+
+        var verb = dryRun ? "将迁移" : "已迁移";
+        if (result.Migrated > 0)
+            display.ShowSuccess($"{verb} {result.Migrated} 个快照: {string.Join(", ", result.Names.Where(n => !n.Contains(':')))}");
+        else
+            display.ShowInfo("没有需要迁移的 images 元数据");
+        display.ShowInfo($"已是规范格式: {result.Skipped}，失败: {result.Failed}");
+        foreach (var failure in result.Names.Where(n => n.Contains(':')))
+            display.ShowError(failure);
+    }, imagesMigrateDryRunOption, imagesMigrateJsonOption);
+    imagesCommand.AddCommand(migrateMetadataCommand);
+
     // images list 子命令
     var listCommand = new Command("list", "列出已构建镜像");
     listCommand.SetHandler(async () =>
@@ -1598,6 +1661,9 @@ static void ShowMainHelp(string programName, string description, string version)
     Console.WriteLine("  custom clean          清理自定义配置");
     Console.WriteLine();
     Console.WriteLine("  images list           列出已构建镜像");
+    Console.WriteLine("  images create         从 Custom 生成快照（不构建不启动）");
+    Console.WriteLine("  images import         从已有 Dockerfile/compose 导入快照");
+    Console.WriteLine("  images migrate        将 .deck-metadata 升级为规范格式 (--dry-run, --json)");
     Console.WriteLine("  images clean          清理旧镜像 (--keep >= 0, --dry-run, --config-only)");
     Console.WriteLine("  images info           显示镜像信息");
     Console.WriteLine("  images help           显示镜像目录权限说明");

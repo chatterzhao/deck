@@ -211,14 +211,34 @@ struct ImageMetadata {
     created_at: Option<String>,
     last_started: Option<String>,
     engine: Option<String>,
+    /// 规范格式标识；旧快照没有此字段。
+    format: Option<String>,
+    /// 规范 schema 版本；旧快照没有此字段（视为 0）。
+    schema_version: Option<u8>,
 }
 
-/// .deck-metadata 有两个历史写入点：DirectoryManagementService 写 JSON，
-/// ThreeLayerWorkflowService 写 KEY=VALUE。读取端必须同时支持，否则后一次写入
-/// 会把血缘/引擎等信息从桌面端整片抹掉。
+/// .deck-metadata 的唯一读取入口：`format`/`schemaVersion` 决定规范格式，
+/// 无标识的旧 JSON 与 KEY=VALUE 仅作只读兼容，由 CLI `deck images migrate` 升级。
 fn parse_image_metadata(text: &str) -> Option<ImageMetadata> {
-    if let Ok(metadata) = serde_json::from_str::<ImageMetadata>(text) {
-        return Some(metadata);
+    let trimmed = text.trim_start_matches(|c: char| {
+        matches!(c, '\u{feff}' | ' ' | '\t' | '\r' | '\n')
+    });
+
+    if trimmed.starts_with('{') {
+        if let Ok(metadata) = serde_json::from_str::<ImageMetadata>(trimmed) {
+            // 显式标识决定格式；未知格式或未来版本明确拒绝，避免静默误读。
+            if metadata
+                .format
+                .as_deref()
+                .is_some_and(|format| format != "deck-image-metadata")
+            {
+                return None;
+            }
+            if metadata.schema_version.is_some_and(|version| version > 1) {
+                return None;
+            }
+            return Some(metadata);
+        }
     }
 
     let mut metadata = ImageMetadata {
@@ -228,9 +248,11 @@ fn parse_image_metadata(text: &str) -> Option<ImageMetadata> {
         created_at: None,
         last_started: None,
         engine: None,
+        format: None,
+        schema_version: None,
     };
     let mut found = false;
-    for line in text.lines() {
+    for line in trimmed.lines() {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
@@ -1157,6 +1179,64 @@ mod tests {
         assert_eq!(resources[0].build_status.as_deref(), Some("Running"));
         assert_eq!(resources[0].engine.as_deref(), Some("kiri"));
         assert_eq!(resources[0].created_at.as_deref(), Some("2026-12-02T01:00:00Z"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_resources_reads_canonical_metadata_with_format_marker() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("demo-build");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            r#"{"format":"deck-image-metadata","schemaVersion":1,"imageName":"demo-build","sourceConfig":"demo-custom","engine":"docker","buildStatus":2,"projectRoot":"/tmp/project"}"#,
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].source_config.as_deref(), Some("demo-custom"));
+        assert_eq!(resources[0].build_status.as_deref(), Some("Built"));
+        assert_eq!(resources[0].engine.as_deref(), Some("docker"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_resources_rejects_unknown_schema_version() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("future-build");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            r#"{"format":"deck-image-metadata","schemaVersion":2,"sourceConfig":"future-custom","buildStatus":3}"#,
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].source_config, None);
+        assert_eq!(resources[0].build_status, None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scan_resources_rejects_unknown_metadata_format() {
+        let root = std::env::temp_dir().join(format!("deck-desktop-test-{}", Uuid::new_v4()));
+        let resource = root.join("images").join("unknown-format");
+        fs::create_dir_all(&resource).unwrap();
+        fs::write(
+            resource.join(".deck-metadata"),
+            r#"{"format":"something-else","schemaVersion":1,"sourceConfig":"unknown-custom","buildStatus":3}"#,
+        )
+        .unwrap();
+
+        let resources = scan_resources(&root.join("images"), "image");
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].source_config, None);
+        assert_eq!(resources[0].build_status, None);
         fs::remove_dir_all(root).unwrap();
     }
 

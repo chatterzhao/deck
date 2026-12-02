@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Services;
@@ -316,12 +317,21 @@ public class ThreeLayerWorkflowServiceTests
             BuildStatus = BuildStatus.Built
         };
 
+        string? written = null;
+        _fileSystemMock.Setup(f => f.WriteTextFileAsync(It.IsAny<string>(), It.IsAny<string>()))
+            .Callback<string, string>((_, content) => written = content)
+            .ReturnsAsync(true);
+
         await _service.UpdateImageMetadataAsync(imageDir, metadata);
 
         _fileSystemMock.Verify(f => f.WriteTextFileAsync(
             Path.Combine(imageDir, ".deck-metadata"),
             It.IsAny<string>()
         ), Times.Once);
+        written.Should().NotBeNull();
+        using var document = JsonDocument.Parse(written!);
+        document.RootElement.GetProperty("format").GetString().Should().Be("deck-image-metadata");
+        document.RootElement.GetProperty("schemaVersion").GetInt32().Should().Be(1);
     }
 
     [Fact]

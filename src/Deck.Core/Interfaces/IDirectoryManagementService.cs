@@ -95,6 +95,11 @@ public interface IDirectoryManagementService
     string GetImageDirectory(string imageName);
 
     /// <summary>
+    /// 获取 images 根目录（用于元数据迁移等批量维护操作）
+    /// </summary>
+    string GetImagesRootDirectory();
+
+    /// <summary>
     /// 从模板创建Custom配置
     /// </summary>
     Task<bool> CreateCustomFromTemplateAsync(string templateName, string customName, string envType);

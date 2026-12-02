@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Deck.Core.Interfaces;
 using Deck.Core.Models;
 using Deck.Core.Serialization;
@@ -143,35 +142,6 @@ public class ConfigurationDriftService : IConfigurationDriftService
         var path = Path.Combine(imageDir, ".deck-metadata");
         if (!File.Exists(path)) return null;
         var text = await File.ReadAllTextAsync(path);
-
-        var trimmed = text.TrimStart();
-        if (trimmed.StartsWith('{'))
-        {
-            try
-            {
-                return JsonSerializer.Deserialize(text, DeckJsonSerializerContext.Default.ImageMetadata);
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        var metadata = new ImageMetadata { ImageName = Path.GetFileName(imageDir) };
-        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var parts = line.Split('=', 2);
-            if (parts.Length != 2) continue;
-            var key = parts[0].Trim();
-            var value = parts[1].Trim();
-            switch (key)
-            {
-                case "IMAGE_NAME": metadata.ImageName = value; break;
-                case "CREATED_AT": DateTime.TryParse(value, out var created); metadata.CreatedAt = created; break;
-                case "SOURCE_CONFIG": metadata.SourceConfig = value; break;
-                case "PROJECT_ROOT": metadata.ProjectRoot = value; break;
-            }
-        }
-        return metadata;
+        return ImageMetadataFile.Deserialize(text);
     }
 }

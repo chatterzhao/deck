@@ -18,6 +18,7 @@ namespace Deck.Core.Serialization;
 [JsonSerializable(typeof(ThreeLayerOptions))]
 [JsonSerializable(typeof(ConfigurationOption))]
 [JsonSerializable(typeof(ImageMetadata))]
+[JsonSerializable(typeof(MetadataMigrationResult))]
 [JsonSerializable(typeof(CustomSourceInfo))]
 [JsonSerializable(typeof(CustomLineageStatus))]
 [JsonSerializable(typeof(CustomLineageReport))]
