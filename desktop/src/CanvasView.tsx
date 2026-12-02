@@ -1,7 +1,7 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ReactFlow, Background, Controls, Handle, Position, MarkerType, useNodesState,
-  type Node, type Edge, type NodeProps, type NodeTypes,
+  type Node, type Edge, type NodeProps, type NodeTypes, type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { Repo, RepoTemplate, ProjectDrift } from "./repository";
@@ -267,6 +267,27 @@ export default function CanvasView(props: CanvasProps) {
       onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, focusNode, engines, onBuildWithEngine, t]);
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
+  const flowRef = useRef<ReactFlowInstance<Node, Edge> | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  const focusFirst = useCallback(() => {
+    const first = rfNodes.find((node) => node.id.startsWith("repo:")) ?? rfNodes[0];
+    if (!first || !flowRef.current) return;
+    flowRef.current.fitView({ nodes: [{ id: first.id }], duration: 400, padding: 0.6, maxZoom: 1.1 });
+  }, [rfNodes]);
+
+  // 终端抽屉开关会改变画布容器尺寸；尺寸变化后重算 fitView，避免节点被挤出可视区。
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => flowRef.current?.fitView({ padding: 0.15, maxZoom: 1, duration: 200 }), 120);
+    });
+    observer.observe(stage);
+    return () => { observer.disconnect(); window.clearTimeout(timer); };
+  }, []);
   useEffect(() => {
     setRfNodes((current) => nodes.map((node) => {
       const previous = current.find((item) => item.id === node.id);
@@ -293,15 +314,19 @@ export default function CanvasView(props: CanvasProps) {
         <span><i className="dot dot-image" />{t("canvas.legend.image")}</span>
         <span><i className="dot dot-container" />{t("canvas.legend.container")}</span>
       </div>
-      <div className="canvas-stage">
+      <div className="canvas-stage" ref={stageRef}>
         <ReactFlow
           nodes={rfNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
+          onInit={(instance) => { flowRef.current = instance; }}
           fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
           minZoom={0.2} maxZoom={2} proOptions={{ hideAttribution: true }}
           nodesDraggable nodesConnectable={false} elementsSelectable
         >
           <Background gap={24} size={1} color="var(--canvas-grid)" />
-          <Controls showInteractive={false} />
+          <div className="canvas-controls">
+            <button className="small" title={t("canvas.focusFirst")} onClick={focusFirst}>⌖ {t("canvas.focusFirst")}</button>
+            <Controls showInteractive={false} />
+          </div>
         </ReactFlow>
       </div>
     </div>

@@ -178,6 +178,7 @@ const zh: Dict = {
 
   "build.snapshotOnly": "仅生成快照",
   "build.snapshotHint": "生成锁定配置，稍后可从快照构建启动",
+  "canvas.focusFirst": "定位首块",
   // 输出与终端
   "output.title": "命令输出",
   "output.empty": "命令输出与退出码显示在这里。",
@@ -340,6 +341,7 @@ const en: Dict = {
   "settings.syncing": "Syncing…",
   "sync.hint": "Syncing templates from the Deck official repository…",
   "sync.done": "Templates synced.",
+  "canvas.focusFirst": "Focus first node",
 
   "build.snapshotOnly": "Snapshot only",
   "build.snapshotHint": "Create locked config; build and start later from the snapshot",

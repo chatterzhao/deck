@@ -155,7 +155,7 @@ code { font-family: var(--mono); color: var(--code); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
 .status-dot.bad { background: var(--danger); }
 
-.workspace { min-width: 0; overflow: auto; padding: 18px 22px 28px; }
+.workspace { min-width: 0; min-height: 0; overflow: auto; padding: 18px 22px 28px; display: flex; flex-direction: column; }
 
 .topbar {
   display: flex; align-items: flex-end; justify-content: space-between;
@@ -427,7 +427,7 @@ code { font-family: var(--mono); color: var(--code); }
 }
 
 /* 血缘画布：ComfyUI 式节点图 */
-.canvas-view { display: flex; flex-direction: column; height: calc(100vh - 150px); min-height: 520px; }
+.canvas-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 420px; }
 .canvas-toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .canvas-toolbar h1 { margin: 2px 0 6px; font-size: 20px; }
 .canvas-toolbar p { margin: 0; }
@@ -439,7 +439,7 @@ code { font-family: var(--mono); color: var(--code); }
 .dot-custom { background: #1d9e75; }
 .dot-image { background: #ba7517; }
 .dot-container { background: #7f77dd; }
-.canvas-stage { flex: 1; min-height: 420px; border: 0.5px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.canvas-stage { flex: 1 1 auto; min-height: 300px; border: 0.5px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
 .react-flow__attribution { display: none; }
 .canvas-node {
   position: relative; min-width: 190px; max-width: 240px; padding: 10px 12px;
@@ -579,3 +579,5 @@ button.mini.danger { color: var(--danger); border-color: var(--danger-border); }
 .canvas-project-info .project-name { font-size: 16px; font-weight: 700; line-height: 1.2; }
 .canvas-project-info .project-path { font-size: 9px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
 .canvas-project-info .config-name { font-size: 11px; color: var(--accent); font-family: var(--mono); }
+.canvas-controls { position: absolute; left: 10px; bottom: 10px; z-index: 5; display: flex; align-items: flex-end; gap: 8px; }
+.canvas-controls .react-flow__controls { position: static; box-shadow: none; }
