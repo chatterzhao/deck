@@ -378,7 +378,10 @@ public class TemplateRepositoryService : ITemplateRepositoryService
         var host = parts.Length > 0 ? parts[0] : "repo";
         var owner = parts.Length > 1 ? parts[^2] : "owner";
         var name = parts.Length > 2 ? parts[^1] : "templates";
-        var hash = Math.Abs(repository.GetHashCode()).ToString("x8");
+        // string.GetHashCode() 在 .NET 每次进程启动会随机化，导致同一 URL 反复登记成不同 id。
+        // 使用稳定的 SHA256 前缀，确保同一仓库永远映射到同一 id。
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(value)))[..8].ToLowerInvariant();
         var slug = string.Join("-", new[] { host, owner, name }
             .Select(part => new string(part.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray()))
             .Where(part => part.Length > 0));

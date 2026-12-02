@@ -24,6 +24,8 @@ type Settings = {
   cliPath?: string | null; engine?: string | null; projects?: string[]; activeProject?: string | null;
   lang?: Lang; theme?: "dark" | "light"; autoDownload?: boolean;
 };
+let autoConfiguredRepo = false;
+
 type OutputLine = { id: string; stream: "stdout" | "stderr" | "system"; text: string };
 type OperationMessage =
   | { kind: "stdout"; operationId: string; line: string }
@@ -138,7 +140,8 @@ export default function App() {
       let items = parseRepoList(await callJson(buildRepoListArgs()));
       // 首次使用：没有任何仓库登记时，自动配置 Deck 官方模板仓库并拉模板。
       // 这是「默认配置、自动就拉模板」的落点——不再让用户打开空白画布。
-      if (items.length === 0) {
+      if (items.length === 0 && !autoConfiguredRepo) {
+        autoConfiguredRepo = true;
         setNotice(t("repo.autoAdding"));
         try {
           await callJson(buildRepoAddArgs(OFFICIAL_TEMPLATE_REPOSITORY, "main"));
