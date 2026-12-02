@@ -36,6 +36,7 @@ type Props = {
   onDerive: (name: string) => void;
   onBuild: (name: string) => void;
   onSnapshot: (name: string) => void;
+  onImportRoot: () => void;
   onStart: (name: string) => void;
   onLifecycle: (action: "stop" | "restart" | "logs", name: string) => void;
   onShell: (name: string) => void;
@@ -84,7 +85,7 @@ export default function NodeInspector(props: Props) {
             engines={engines} engine={engine} onEngine={onEngine}
             file={file} fileDirty={fileDirty}
             onSelectFile={props.onSelectFile} onFileChange={props.onFileChange}
-            onSaveFile={props.onSaveFile} onBuild={props.onBuild} onSnapshot={props.onSnapshot}
+            onSaveFile={props.onSaveFile} onBuild={props.onBuild} onSnapshot={props.onSnapshot} onImportRoot={props.onImportRoot}
             onDelete={props.onDeleteCustom}
             changes={props.changes} commitMessage={props.commitMessage}
             onCommitMessage={props.onCommitMessage}
@@ -157,12 +158,12 @@ function TemplateDetail({ template, busy, lang, deriveName, onDeriveName, onDeri
   );
 }
 
-function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onSnapshot, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush }: {
+function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onSnapshot, onImportRoot, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush }: {
   custom: Resource; lineage: CustomLineage | null; busy: boolean; lang: Lang;
   engines: string[]; engine: string; onEngine: (value: string) => void;
   file: FileView | null; fileDirty: boolean;
   onSelectFile: (name: string) => void; onFileChange: (v: string) => void; onSaveFile: () => void;
-  onBuild: (name: string) => void; onSnapshot: (name: string) => void; onDelete: (name: string) => void;
+  onBuild: (name: string) => void; onSnapshot: (name: string) => void; onImportRoot: () => void; onDelete: (name: string) => void;
   changes: string[]; commitMessage: string; onCommitMessage: (v: string) => void;
   onGitRefresh: (name: string) => void; onGitCommit: (name: string, message: string) => void;
   onGitPush: () => void;
@@ -186,6 +187,7 @@ function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, 
       <div className="inspect-row gap">
         <button className="primary small" disabled={busy} onClick={() => onBuild(custom.name)}>一步到位：构建并启动 →</button>
         <button className="small" disabled={busy} title={t("build.snapshotHint")} onClick={() => onSnapshot(custom.name)}>{t("build.snapshotOnly")}</button>
+        <button className="small" disabled={busy} title={t("image.importRootHint")} onClick={onImportRoot}>{t("image.importRoot")}</button>
         <button className="danger small" disabled={busy} onClick={() => onDelete(custom.name)}>删除</button>
       </div>
 

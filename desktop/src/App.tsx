@@ -10,7 +10,7 @@ import { buildCandidates, classifyRepoError, isChinaUnfriendly, parseRepoSlug } 
 import {
   buildLifecycleArgs, buildStartArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
-  buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs,
+  buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildImagesImportArgs,
   buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs,
 } from "./commands";
 import { OFFICIAL_TEMPLATE_REPOSITORY, type Snapshot } from "./domain";
@@ -69,6 +69,8 @@ export default function App() {
   const [deleteTarget, setDeleteTarget] = useState<{ container: string; image: string } | null>(null);
   const [newRepoUrl, setNewRepoUrl] = useState("");
   const [newRepoBranch, setNewRepoBranch] = useState("main");
+  const [sshAliases, setSshAliases] = useState<{ alias: string; hostname: string }[]>([]);
+  const [selectedAlias, setSelectedAlias] = useState<string>("");
   const [newRepoPath, setNewRepoPath] = useState("");
   const operationRef = useRef<string | null>(null);
   const terminalWriters = useRef(new Map<string, (command: string) => void>());
@@ -133,7 +135,20 @@ export default function App() {
 
   const loadRepos = async () => {
     try {
-      const items = parseRepoList(await callJson(buildRepoListArgs()));
+      let items = parseRepoList(await callJson(buildRepoListArgs()));
+      // 首次使用：没有任何仓库登记时，自动配置 Deck 官方模板仓库并拉模板。
+      // 这是「默认配置、自动就拉模板」的落点——不再让用户打开空白画布。
+      if (items.length === 0) {
+        setNotice(t("repo.autoAdding"));
+        try {
+          await callJson(buildRepoAddArgs(OFFICIAL_TEMPLATE_REPOSITORY, "main"));
+          items = parseRepoList(await callJson(buildRepoListArgs()));
+          setNotice(t("repo.autoAdded"));
+        } catch (e) {
+          // 网络失败不阻塞：保留空列表，用户可稍后重试或手动配置。
+          setNotice(`${t("repo.autoAddFailed")}: ${String(e)}`);
+        }
+      }
       setRepos(items);
       if (items.length && !items.some((item) => item.id === activeRepoId)) setActiveRepoId(items[0].id);
       setError(null);
@@ -338,6 +353,11 @@ export default function App() {
     void run(buildTemplateUseArgs(customName, inspect.template.name));
   };
 
+  const importRoot = () => {
+    const name = window.prompt(t("image.importRootHint"), "imported-app");
+    if (name?.trim()) void run(buildImagesImportArgs(name.trim(), buildEngine === "auto" ? "auto" : buildEngine));
+  };
+
   const snapshotOnly = (customName: string) => {
     const eng = buildEngine === "auto" ? "auto" : buildEngine;
     void run(buildImagesCreateArgs(customName, eng));
@@ -403,6 +423,18 @@ export default function App() {
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs.at(-1);
   const t = (key: string) => translate(lang, key);
+
+  const inputSlug = parseRepoSlug(newRepoUrl);
+  const matchedAliases = inputSlug
+    ? sshAliases.filter((item) => {
+        const h = item.hostname.toLowerCase();
+        const target = inputSlug.host.toLowerCase();
+        return h === target || (target === "github.com" && h === "ssh.github.com");
+      })
+    : [];
+  const effectiveAlias = selectedAlias && matchedAliases.some((a) => a.alias === selectedAlias)
+    ? selectedAlias
+    : matchedAliases.length === 1 ? matchedAliases[0].alias : "";
 
   const openCanvasNode = (nodeId: string, path?: string) => {
     if (path && path !== project?.root) {
@@ -518,6 +550,7 @@ export default function App() {
             activeRepo={repos.find((item) => item.id === activeRepoId) ?? null}
             templates={repoTemplates}
             snapshot={project}
+            projectRoot={project?.root ?? null}
             lineage={lineage}
             drift={drift}
             busy={busy}
@@ -632,8 +665,30 @@ export default function App() {
               <label>{t("repo.localPath")}
                 <input value={newRepoPath} onChange={(e) => setNewRepoPath(e.target.value)} />
               </label>
+              {matchedAliases.length > 1 && (
+                <label>{t("repo.sshAlias")}
+                  <select value={effectiveAlias} onChange={(e) => setSelectedAlias(e.target.value)}>
+                    <option value="">{t("repo.sshAliasHttps")}</option>
+                    {matchedAliases.map((item) => <option key={item.alias} value={item.alias}>{item.alias} → {item.hostname}</option>)}
+                  </select>
+                </label>
+              )}
+              {effectiveAlias && <p className="muted">{t("repo.sshAliasUsing").replace("{alias}", effectiveAlias)}</p>}
               <button className="primary" disabled={busy || !newRepoUrl.trim()}
-                onClick={() => { void addRepo(newRepoUrl.trim(), newRepoBranch.trim() || "main", newRepoPath.trim()); setShowAddRepo(false); }}>
+                onClick={() => {
+                  const raw = newRepoUrl.trim();
+                  const slug = parseRepoSlug(raw);
+                  // 开源仓库（官方 Gitee/GitHub）直接用 HTTPS；非开源且匹配到唯一别名时代用户改 SSH。
+                  const openSource = OFFICIAL_TEMPLATE_REPOSITORY.includes(inputSlug?.host ?? "@@") ||
+                    (slug?.host === "github.com" && slug.owner === "chatterzhao") ||
+                    (slug?.host === "gitee.com" && slug.owner === "zhaoquan");
+                  const url = !openSource && effectiveAlias && slug
+                    ? `git@${effectiveAlias}:${slug.owner}/${slug.repo}.git`
+                    : raw;
+                  void addRepo(url, newRepoBranch.trim() || "main", newRepoPath.trim());
+                  setShowAddRepo(false);
+                  setSelectedAlias("");
+                }}>
                 {t("repo.clone")}
               </button>
             </section>
@@ -661,6 +716,7 @@ export default function App() {
             onGitPush={() => void gitPush()}
             onCommitMessage={setCommitMessage}
             onSnapshot={snapshotOnly}
+            onImportRoot={importRoot}
             onRebuild={build}
             onDeleteCustom={(name) => void deleteCustom(name)}
           />

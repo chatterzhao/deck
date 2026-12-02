@@ -40,6 +40,7 @@ type CanvasProps = {
   activeRepo: Repo | null;
   templates: RepoTemplate[];
   snapshot: Snapshot | null;
+  projectRoot: string | null;
   lineage: LineageReport | null;
   drift: ProjectDrift | null;
   busy: boolean;
@@ -118,10 +119,28 @@ function plusTitle(kind: NodeKind, t: (key: string) => string): string {
 
 const nodeTypes: NodeTypes = { kindNode: KindNode };
 
+/** 节点位置持久化：按项目+节点 id 存 localStorage，与 ReactFlow state 解耦，避免状态回灌循环。 */
+function positionsKey(projectRoot: string | null): string {
+  return `deck:layout:${projectRoot ?? "none"}`;
+}
+function readPositions(projectRoot: string | null): Record<string, { x: number; y: number }> {
+  try {
+    const raw = localStorage.getItem(positionsKey(projectRoot));
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+function savePosition(projectRoot: string | null, id: string, position: { x: number; y: number }) {
+  try {
+    const all = readPositions(projectRoot);
+    all[id] = position;
+    localStorage.setItem(positionsKey(projectRoot), JSON.stringify(all));
+  } catch { /* 隐私模式下 localStorage 不可用时静默降级 */ }
+}
+
 /** 单一主视图：ComfyUI 式血缘画布。 */
 export default function CanvasView(props: CanvasProps) {
   const {
-    repos, activeRepo, templates, snapshot, lineage, drift, busy, lang,
+    repos, activeRepo, templates, snapshot, projectRoot, lineage, drift, busy, lang,
     onSelectRepo, onAddRepo, onChangeRepo, onRefreshRepos, onUseTemplate, onCustomInit,
     onBuild, onStart, onStop, onDeleteContainer, onInspect, focusNode, engines, onBuildWithEngine,
   } = props;
@@ -262,8 +281,13 @@ export default function CanvasView(props: CanvasProps) {
       data: { kind: "custom", label: t("canvas.emptyCustom"), subtitle: t("canvas.emptyCustomHint"), onInspect: onCustomInit, lang } as CanvasNodeData,
     });
 
+    const saved = readPositions(projectRoot);
+    for (const node of nodes) {
+      const position = saved[node.id];
+      if (position) node.position = position;
+    }
     return { nodes, edges };
-  }, [repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onChangeRepo,
+  }, [projectRoot, repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onChangeRepo,
       onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, focusNode, engines, onBuildWithEngine, t]);
 
   const flowRef = useRef<ReactFlowInstance<Node, Edge> | null>(null);
@@ -309,6 +333,7 @@ export default function CanvasView(props: CanvasProps) {
       <div className="canvas-stage" ref={stageRef}>
         <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+          onNodeDragStop={(_, node) => savePosition(projectRoot, node.id, node.position)}
           onInit={(instance) => {
             flowRef.current = instance;
             // 挂载时不立刻 fitView：此时终端抽屉/布局可能仍在变化，容器尺寸不稳定，

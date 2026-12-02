@@ -111,3 +111,8 @@ export function buildImagesCleanArgs(imageName: string, engine: string, configOn
 export function buildImagesCreateArgs(customName: string, engine: string): string[] {
   return ["images", "create", customName, "--engine", engine];
 }
+
+/** 从项目根目录已有的 Dockerfile/compose/.env 导入为 images 快照。 */
+export function buildImagesImportArgs(name: string, engine: string): string[] {
+  return ["images", "import", name, "--from", ".", "--engine", engine];
+}
