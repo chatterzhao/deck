@@ -1247,6 +1247,53 @@ static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider servic
     }, templatesCleanYesOption);
     templatesCommand.AddCommand(cleanCommand);
 
+    // templates adopt：把项目根目录已有的容器配置接管为项目内模板（template 层）。
+    // 用于「已有非 Deck 管理的容器配置，想用 Deck 管理」：
+    // 根目录配置 → .deck/templates/<name>（managed:false）→ 派生 custom → images → 容器。
+    var adoptNameArg = new Argument<string>("template-name") { Description = "接管后的模板名称" };
+    var adoptFromOption = new Option<string?>(["--from", "-f"], "源目录，缺省为当前项目根目录") { Arity = ArgumentArity.ZeroOrOne };
+    var adoptJsonOption = new Option<bool>("--json", "以 JSON 输出结果");
+    var adoptCommand = new Command("adopt", "把项目根目录已有容器配置接管为模板")
+    {
+        adoptNameArg, adoptFromOption, adoptJsonOption
+    };
+    adoptCommand.SetHandler(async (string templateName, string? from, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var directory = services.GetRequiredService<IDirectoryManagementService>();
+        if (string.IsNullOrWhiteSpace(templateName) || templateName is "." or ".." ||
+            templateName.Any(c => !char.IsLetterOrDigit(c) && c is not ('.' or '_' or '-')))
+        {
+            display.ShowError("模板名称只能包含字母、数字、点、下划线和连字符");
+            Environment.Exit(1); return;
+        }
+        var source = Path.GetFullPath(from ?? Directory.GetCurrentDirectory());
+        var required = new[] { ".env", "compose.yaml", "Dockerfile" };
+        var missing = required.Where(file => !File.Exists(Path.Combine(source, file))).ToList();
+        if (missing.Count > 0)
+        {
+            display.ShowError($"源目录缺少必需文件: {string.Join(", ", missing)}（位于 {source}）");
+            Environment.Exit(1); return;
+        }
+        var templateDir = directory.GetTemplateDirectory(templateName);
+        if (Directory.Exists(templateDir))
+        {
+            display.ShowError($"模板已存在: {templateDir}");
+            Environment.Exit(1); return;
+        }
+        Directory.CreateDirectory(templateDir);
+        foreach (var file in required) File.Copy(Path.Combine(source, file), Path.Combine(templateDir, file), false);
+        // managed:false 表示这是项目内本地模板，尚未推送到任何模板仓库。
+        var sidecar = Path.Combine(templateDir, "deck-template.json");
+        await File.WriteAllTextAsync(sidecar,
+            "{\n  \"tags\": [\"adopted\"],\n  \"managed\": false\n}\n");
+        display.ShowSuccess($"已接管模板: {templateName}");
+        display.ShowInfo($"模板目录: {templateDir}");
+        display.ShowInfo("💡 使用 'deck start --target template:" + templateName + " --workflow editable' 派生 Custom");
+        if (json) Console.WriteLine("{\"success\":true}");
+    }, adoptNameArg, adoptFromOption, adoptJsonOption);
+    templatesCommand.AddCommand(adoptCommand);
+
     // templates drift 子命令 - 检测 custom 与 images 快照的配置漂移（只读）
     var driftJsonOption = new Option<bool>("--json", "以 JSON 输出，供桌面端消费");
     var driftProjectOption = new Option<string?>("--project", "项目根目录，缺省为当前目录");
