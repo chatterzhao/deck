@@ -573,3 +573,9 @@ button.mini.primary { background: var(--node-custom-border); color: #fff; border
 button.mini.danger { color: var(--danger); border-color: var(--danger-border); }
 .modal > button { text-align: left; padding: 10px 12px; }
 .modal > button small { color: var(--muted); }
+
+/* custom 节点：项目名大字 + 项目路径小字 + 配置目录名 */
+.canvas-project-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.canvas-project-info .project-name { font-size: 16px; font-weight: 700; line-height: 1.2; }
+.canvas-project-info .project-path { font-size: 9px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+.canvas-project-info .config-name { font-size: 11px; color: var(--accent); font-family: var(--mono); }

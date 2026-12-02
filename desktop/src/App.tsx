@@ -493,6 +493,7 @@ export default function App() {
             onClick={() => setView("projects")}>{t("nav.projects")}</button>
           <button className="nav-item" onClick={() => setTerminalOpen(true)}>{t("nav.terminal")}</button>
           <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>{t("nav.diagnose")}</button>
+          <button className="nav-item" onClick={() => void refresh()} disabled={!project}>{t("refresh")}</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "Deck CLI"}</div>
@@ -502,13 +503,6 @@ export default function App() {
       </aside>
 
       <section className="workspace">
-        <header className="topbar">
-          <div><p className="eyebrow">PROJECT</p><h1>{project ? project.root.split(/[\\/]/).pop() : "—"}</h1></div>
-          <div className="topbar-actions">
-            <button className="secondary" onClick={() => void refresh()} disabled={!project}>{t("refresh")}</button>
-          </div>
-        </header>
-
         {deckError && <div className="error-banner">{deckError}<button onClick={() => void loadDeck(cliPath)}>{t("refresh")}</button></div>}
         {error && <div className="error-banner">{error}<button onClick={() => setError(null)}>{t("close")}</button></div>}
         {notice && <div className="notice-banner">{notice}<button onClick={() => setNotice(null)}>{t("close")}</button></div>}

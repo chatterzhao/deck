@@ -29,6 +29,10 @@ type CanvasNodeData = {
   onDelete?: () => void;
   lang: Lang;
   focused?: boolean;
+  /** custom 节点专属：项目名（大字）/ 项目路径（小字）/ 配置目录名 */
+  projectName?: string;
+  projectPath?: string;
+  configName?: string;
 };
 
 type CanvasProps = {
@@ -67,8 +71,18 @@ function KindNode({ data, selected }: NodeProps) {
         <span className="canvas-node-kind">{t(`node.${node.kind}`)}</span>
         {node.badge && <span className={badgeClass}>{node.badge}</span>}
       </div>
-      <strong title={node.path ?? node.label}>{node.label}</strong>
-      <small>{node.subtitle}</small>
+      {node.kind === "custom" && node.projectName ? (
+        <div className="canvas-project-info">
+          <strong className="project-name" title={node.projectPath}>{node.projectName}</strong>
+          <small className="project-path" title={node.projectPath}>{node.projectPath}</small>
+          <span className="config-name">{node.configName ?? node.label}</span>
+        </div>
+      ) : (
+        <>
+          <strong title={node.path ?? node.label}>{node.label}</strong>
+          <small>{node.subtitle}</small>
+        </>
+      )}
 
       {node.secondaryLabel && (
         <button className="canvas-secondary" title={node.secondaryLabel}
@@ -171,7 +185,10 @@ export default function CanvasView(props: CanvasProps) {
         id, type: "kindNode", position: { x: COL.custom, y: ROW + index * 170 },
         data: {
           kind: "custom", label: custom.name,
-          subtitle: `${t("containers.project")} ${snapshot?.root.split(/[\\/]/).pop() ?? ""}`,
+          subtitle: custom.name,
+          projectName: snapshot?.root.split(/[\\/]/).pop() ?? "",
+          projectPath: snapshot?.root ?? custom.path,
+          configName: custom.name,
           badge: badge.text, badgeKind: badge.kind, path: custom.path,
           onPlus: busy ? undefined : () => onBuild(custom.name),
           onInspect: () => onInspect({ kind: "custom", custom, lineage: item }),
