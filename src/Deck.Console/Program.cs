@@ -391,7 +391,10 @@ static void AddSubCommands(RootCommand rootCommand, IServiceProvider services)
     
     // 添加 templates 命令
     AddTemplatesCommand(rootCommand, services);
-    
+
+    // 添加 discover 命令（已有项目容器配置发现）
+    AddDiscoverCommand(rootCommand, services);
+
     // 添加 doctor 命令
     var doctorEngineOption = new Option<string?>("--engine", "容器引擎: auto、kiri、podman、docker") { Arity = ArgumentArity.ZeroOrOne };
     var doctorCommand = new Command("doctor", "系统诊断检查")
@@ -1117,11 +1120,10 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
         var directory = services.GetRequiredService<IDirectoryManagementService>();
         var lineage = services.GetRequiredService<ICustomLineageService>();
         var source = Path.GetFullPath(from ?? Directory.GetCurrentDirectory());
-        var required = new[] { ".env", "compose.yaml", "Dockerfile" };
-        var missing = required.Where(file => !File.Exists(Path.Combine(source, file))).ToList();
-        if (missing.Count > 0)
+        var groups = Deck.Core.Models.ConfigDiscovery.Discover(source);
+        if (groups.Count == 0)
         {
-            display.ShowError($"源目录缺少必需文件: {string.Join(", ", missing)}（位于 {source}）");
+            display.ShowError($"源目录未发现 compose 配置（支持 {string.Join(", ", Deck.Core.Models.ConfigDiscovery.ComposeFileNames)}），位于 {source}");
             if (json) Console.WriteLine("{\"success\":false}");
             Environment.Exit(1);
             return;
@@ -1134,18 +1136,25 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
             Environment.Exit(1);
             return;
         }
-        Directory.CreateDirectory(customDir);
-        foreach (var file in required) File.Copy(Path.Combine(source, file), Path.Combine(customDir, file), false);
+        // 标准化复制：compose/Dockerfile 变体统一命名为 Deck 下游依赖的标准名。
+        var copied = Deck.Core.Models.ConfigDiscovery.CopyStandardized(source, customDir);
         await lineage.WriteSourceAsync(customDir, new CustomSourceInfo
         {
             Template = string.Empty,
             Repository = string.Empty,
-            SourceHash = lineage.ComputeDirectoryHash(customDir),
+            // 来源哈希取外部源目录（标准化前），副本基线单独记录——
+            // 否则 docker-compose.yml → compose.yaml 的改名会被误判为"外部已更新"。
+            SourceHash = lineage.ComputeDirectoryHash(source),
+            LocalBaselineHash = lineage.ComputeDirectoryHash(customDir),
             CreatedAt = DateTimeOffset.UtcNow.ToString("o"),
+            // 锚定来源：此后 custom lineage 会持续比对原目录与副本的差异。
+            OriginPath = source,
+            OriginKind = "external",
         });
         display.ShowSuccess($"已导入 Custom: {configName}");
         display.ShowInfo($"来源: {source}");
-        display.ShowInfo($"💡 使用 'deck start --target config:{configName}' 生成 images 并启动容器");
+        display.ShowInfo($"已复制并标准化: {string.Join(", ", copied)}");
+        display.ShowInfo($"💡 使用 'deck custom lineage' 跟踪与外部来源的差异；'deck custom sync' 处理差异");
         if (json) Console.WriteLine("{\"success\":true}");
     }, customImportNameArg, customImportFromOption, customImportJsonOption);
     customCommand.AddCommand(customImportCommand);
@@ -1176,8 +1185,123 @@ static void AddCustomCommand(RootCommand rootCommand, IServiceProvider services)
         }
     }, customCleanConfigNameArg, customCleanYesOption);
     customCommand.AddCommand(cleanCommand);
-    
+
+    // custom sync：处理外部来源与 Deck 副本的差异（显式决策，带备份）。
+    var syncNameArg = new Argument<string>("config-name") { Description = "配置名称" };
+    var syncStrategyOption = new Option<string>("--strategy")
+    {
+        Description = "差异处理策略：from-origin（用外部源更新副本）/ to-origin（把副本回写外部源）/ keep-local（仅记录当前副本为新基线）",
+        IsRequired = true,
+    };
+    var syncProjectOption = new Option<string?>("--project", "项目根目录，缺省为当前目录");
+    var syncJsonOption = new Option<bool>("--json", "以 JSON 输出");
+    var syncCommand = new Command("sync", "处理外部来源与 Deck 副本的差异")
+    {
+        syncNameArg, syncStrategyOption, syncProjectOption, syncJsonOption,
+    };
+    syncCommand.SetHandler(async (string configName, string strategy, string? project, bool json) =>
+    {
+        var display = services.GetRequiredService<IConsoleDisplay>();
+        var lineage = services.GetRequiredService<ICustomLineageService>();
+        var root = Path.GetFullPath(project ?? Directory.GetCurrentDirectory());
+        var customDir = Path.Combine(root, ".deck", "custom", configName.Trim());
+        if (!Directory.Exists(customDir))
+        {
+            display.ShowError($"Custom 不存在: {configName}");
+            if (json) Console.WriteLine("{\"success\":false,\"error\":\"custom-not-found\"}");
+            Environment.Exit(1);
+            return;
+        }
+        var info = await lineage.ReadSourceAsync(customDir);
+        if (info == null || string.IsNullOrEmpty(info.OriginPath))
+        {
+            display.ShowError("该 Custom 没有外部来源，无需同步。");
+            if (json) Console.WriteLine("{\"success\":false,\"error\":\"no-origin\"}");
+            Environment.Exit(1);
+            return;
+        }
+        if (strategy is not ("from-origin" or "to-origin" or "keep-local"))
+        {
+            display.ShowError("无效策略，仅支持 from-origin / to-origin / keep-local");
+            if (json) Console.WriteLine("{\"success\":false,\"error\":\"invalid-strategy\"}");
+            Environment.Exit(1);
+            return;
+        }
+
+        var backup = Path.Combine(customDir, $".backup-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}");
+        try
+        {
+            switch (strategy)
+            {
+                case "from-origin":
+                    if (!Directory.Exists(info.OriginPath)) throw new DirectoryNotFoundException($"外部来源不存在: {info.OriginPath}");
+                    Directory.CreateDirectory(backup);
+                    foreach (var file in Directory.GetFiles(customDir)) File.Copy(file, Path.Combine(backup, Path.GetFileName(file)), true);
+                    Deck.Core.Models.ConfigDiscovery.CopyStandardized(info.OriginPath, customDir);
+                    info.SourceHash = lineage.ComputeDirectoryHash(info.OriginPath);
+                    info.LocalBaselineHash = lineage.ComputeDirectoryHash(customDir);
+                    info.CreatedAt = DateTimeOffset.UtcNow.ToString("o");
+                    await lineage.WriteSourceAsync(customDir, info);
+                    break;
+                case "to-origin":
+                    if (!Directory.Exists(info.OriginPath)) throw new DirectoryNotFoundException($"外部来源不存在: {info.OriginPath}");
+                    Directory.CreateDirectory(backup);
+                    foreach (var file in Directory.GetFiles(info.OriginPath)) File.Copy(file, Path.Combine(backup, Path.GetFileName(file)), true);
+                    Deck.Core.Models.ConfigDiscovery.CopyStandardized(customDir, info.OriginPath);
+                    info.SourceHash = lineage.ComputeDirectoryHash(info.OriginPath);
+                    info.LocalBaselineHash = lineage.ComputeDirectoryHash(customDir);
+                    info.CreatedAt = DateTimeOffset.UtcNow.ToString("o");
+                    await lineage.WriteSourceAsync(customDir, info);
+                    break;
+                case "keep-local":
+                    // 接受当前副本为新基线，同时把外部源当前状态记为新来源基线（不修改任何文件）。
+                    if (Directory.Exists(info.OriginPath)) info.SourceHash = lineage.ComputeDirectoryHash(info.OriginPath);
+                    info.LocalBaselineHash = lineage.ComputeDirectoryHash(customDir);
+                    info.CreatedAt = DateTimeOffset.UtcNow.ToString("o");
+                    await lineage.WriteSourceAsync(customDir, info);
+                    break;
+            }
+            display.ShowSuccess($"已按策略 {strategy} 处理差异；备份位于 {backup}");
+            if (json) Console.WriteLine($"{{\"success\":true,\"strategy\":\"{strategy}\",\"backup\":\"{backup.Replace("\\", "\\\\")}\"}}");
+        }
+        catch (Exception ex)
+        {
+            display.ShowError($"同步失败：{ex.Message}");
+            if (json) Console.WriteLine("{\"success\":false,\"error\":\"sync-failed\"}");
+            Environment.Exit(1);
+        }
+    }, syncNameArg, syncStrategyOption, syncProjectOption, syncJsonOption);
+    customCommand.AddCommand(syncCommand);
+
     rootCommand.AddCommand(customCommand);
+}
+
+/// <summary>deck discover：只读扫描目录下的已有容器配置，供桌面端"发现并纳入"使用。</summary>
+static void AddDiscoverCommand(RootCommand rootCommand, IServiceProvider services)
+{
+    var discoverRootOption = new Option<string>(["--root", "-r"], "要扫描的根目录，缺省为当前目录") { IsRequired = true };
+    var discoverDeepOption = new Option<bool>("--deep", "同时扫描常见配置子目录（docker/deploy/dev 等）");
+    var discoverJsonOption = new Option<bool>("--json", "以 JSON 输出");
+    var discoverCommand = new Command("discover", "发现目录下已有的容器配置（只读）")
+    {
+        discoverRootOption, discoverDeepOption, discoverJsonOption,
+    };
+    discoverCommand.SetHandler((string root, bool deep, bool json) =>
+    {
+        var groups = Deck.Core.Models.ConfigDiscovery.Discover(root, deep);
+        if (json)
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(groups, DeckJsonSerializerContext.Default.ListDiscoveredConfig));
+        }
+        else
+        {
+            var display = services.GetRequiredService<IConsoleDisplay>();
+            if (groups.Count == 0) display.ShowInfo($"未在 {root} 发现容器配置。");
+            foreach (var g in groups)
+                display.ShowInfo($"[{g.Completeness}] {g.Directory} · {string.Join(", ", g.Files)}");
+        }
+    }, discoverRootOption, discoverDeepOption, discoverJsonOption);
+    rootCommand.AddCommand(discoverCommand);
 }
 
 static void AddTemplatesCommand(RootCommand rootCommand, IServiceProvider services)

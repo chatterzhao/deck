@@ -137,6 +137,39 @@ public class CustomLineageService : ICustomLineageService
         var source = await ReadSourceAsync(customDir);
         status.Source = source;
 
+        // 外部项目配置来源：三方比对（纳入时哈希 / 当前外部源 / 当前 Deck 副本）。
+        // 这是"已有项目容器配置纳入"的核心——原文件改了，Deck 必须能感知。
+        if (!string.IsNullOrEmpty(source?.OriginPath))
+        {
+            var originPath = source.OriginPath;
+            status.OriginAvailable = Directory.Exists(originPath);
+            status.OriginDrift = "unavailable";
+            if (status.OriginAvailable)
+            {
+                status.CurrentOriginHash = ComputeDirectoryHash(originPath);
+                status.OriginChanged = !string.IsNullOrEmpty(source.SourceHash)
+                    && status.CurrentOriginHash != source.SourceHash;
+                // 副本基线优先用 LocalBaselineHash；旧文件没有该字段时回退 SourceHash。
+                var localBaseline = string.IsNullOrEmpty(source.LocalBaselineHash)
+                    ? source.SourceHash : source.LocalBaselineHash;
+                var localChanged = !string.IsNullOrEmpty(localBaseline)
+                    && status.CurrentHash != localBaseline;
+                status.OriginDrift = status.OriginChanged
+                    ? (localChanged ? "both-changed" : "origin-changed")
+                    : (localChanged ? "local-changed" : "in-sync");
+            }
+            status.MatchesSource = status.OriginDrift == "in-sync";
+            status.Label = status.OriginDrift switch
+            {
+                "in-sync" => "与外部来源一致",
+                "origin-changed" => "外部来源已更新",
+                "local-changed" => "Deck 副本已修改",
+                "both-changed" => "双侧均已修改 · 需决策",
+                _ => "外部来源不可用",
+            };
+            return status;
+        }
+
         if (source == null || string.IsNullOrEmpty(source.Template))
         {
             status.MatchesSource = false;

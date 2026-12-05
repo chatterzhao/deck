@@ -20,6 +20,8 @@ namespace Deck.Core.Serialization;
 [JsonSerializable(typeof(ImageMetadata))]
 [JsonSerializable(typeof(MetadataMigrationResult))]
 [JsonSerializable(typeof(CustomSourceInfo))]
+[JsonSerializable(typeof(DiscoveredConfig))]
+[JsonSerializable(typeof(List<DiscoveredConfig>))]
 [JsonSerializable(typeof(CustomLineageStatus))]
 [JsonSerializable(typeof(CustomLineageReport))]
 [JsonSerializable(typeof(List<CustomLineageStatus>))]

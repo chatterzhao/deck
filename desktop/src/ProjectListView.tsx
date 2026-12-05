@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot } from "./domain";
 import { translate, type Lang } from "./i18n";
 
@@ -10,15 +11,22 @@ type Props = {
   busy: boolean;
   onOpenProject: (path: string) => void;
   onOpenConfig: (path: string, customName: string) => void;
+  onAdopt: (directory: string, name: string) => void;
 };
 
 type ProjectEntry = { path: string; name: string; snapshot: Snapshot | null; error?: string };
+type DiscoveredConfig = {
+  directory: string; files: string[]; completeness: string; suggestedName: string;
+};
 
-/** 项目列表：只读浏览各项目的 .deck，不提供任何编辑控件。 */
+/** 项目资产视图：浏览各项目 .deck，发现并纳入已有容器配置。 */
 export default function ProjectListView(props: Props) {
-  const { paths, activePath, lang, busy, onOpenProject, onOpenConfig } = props;
+  const { paths, activePath, lang, busy, onOpenProject, onOpenConfig, onAdopt } = props;
   const t = (key: string) => translate(lang, key);
   const [entries, setEntries] = useState<ProjectEntry[]>([]);
+  const [discovered, setDiscovered] = useState<DiscoveredConfig[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [adoptedDirs, setAdoptedDirs] = useState<string[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,15 +41,69 @@ export default function ProjectListView(props: Props) {
     return () => { cancelled = true; };
   }, [paths]);
 
+  const runDiscover = useCallback(async (root: string) => {
+    setDiscovering(true);
+    try {
+      const groups = await invoke<DiscoveredConfig[]>("discover_configs", { root, deep: true });
+      setDiscovered(groups.filter((g) => !adoptedDirs.includes(g.directory)));
+    } catch {
+      setDiscovered([]);
+    } finally {
+      setDiscovering(false);
+    }
+  }, [adoptedDirs]);
+
+  const pickDirectory = async () => {
+    const selected = await open({ directory: true, multiple: false, directoryTitle: t("projects.discoverPick") });
+    if (typeof selected === "string") await runDiscover(selected);
+  };
+
+  const adopt = (group: DiscoveredConfig) => {
+    onAdopt(group.directory, group.suggestedName);
+    setAdoptedDirs((current) => [...current, group.directory]);
+    setDiscovered((current) => current.filter((g) => g.directory !== group.directory));
+  };
+
   return (
     <div className="project-list-view">
       <div className="canvas-toolbar">
         <div>
-          <p className="eyebrow">DECK · READ ONLY</p>
+          <p className="eyebrow">DECK · PROJECTS</p>
           <h1>{t("projects.title")}</h1>
           <p className="muted">{t("projects.subtitle")}</p>
         </div>
+        <button className="secondary" disabled={discovering} onClick={() => void pickDirectory()}>
+          {t("projects.discover")}
+        </button>
       </div>
+
+      {discovered.length > 0 && (
+        <section className="panel discover-panel">
+          <div className="panel-heading">
+            <div><p className="eyebrow">DISCOVERED</p><h2>{t("projects.discover")}</h2></div>
+          </div>
+          <p className="hint">{t("projects.discoverHint")}</p>
+          <div className="discover-list">
+            {discovered.map((group) => (
+              <div className="discover-item" key={group.directory}>
+                <div>
+                  <div className="discover-item-title">
+                    <strong>{group.suggestedName}</strong>
+                    <span className={`badge-readonly ${group.completeness === "complete" ? "badge-complete" : ""}`}>
+                      {t(group.completeness === "complete" ? "projects.complete" : "projects.partial")}
+                    </span>
+                  </div>
+                  <p className="muted" title={group.directory}>{group.directory}</p>
+                  <p className="hint">{group.files.join(" · ")}</p>
+                </div>
+                <button className="small primary" disabled={busy} onClick={() => adopt(group)}>
+                  {t("projects.adopt")}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {entries.length === 0 ? (
         <p className="muted">{t("projects.empty")}</p>
@@ -57,7 +119,12 @@ export default function ProjectListView(props: Props) {
                     <h2>{entry.name}</h2>
                     <p className="muted" title={entry.path}>{entry.path}</p>
                   </div>
-                  <span className="badge-readonly">{t("projects.readonly")}</span>
+                  <div className="project-card-actions">
+                    <button className="small" disabled={discovering} onClick={() => void runDiscover(entry.path)}>
+                      {t("projects.discover")}
+                    </button>
+                    <span className="badge-readonly">{t("projects.readonly")}</span>
+                  </div>
                 </div>
                 {entry.error ? (
                   <p className="warn-text">{entry.error}</p>

@@ -33,8 +33,10 @@
 | `custom edit` | 名称、`--open` | 显示路径或用默认程序打开 | 默认只读；`--open` 才启动系统应用 |
 | `custom clean` | 名称、`--yes` | 删除 Custom 配置 | 路径边界检查；`--yes` 仅用于明确目标自动化 |
 | `custom init` | 名称（可选） | 不依赖模板直接创建 Custom | 生成最小 Dockerfile / compose.yaml / .env；重名阻止 |
-| `custom import` | 配置名、`--from`、`--json` | 从项目根目录已有配置导入为 Custom | 已存在则拒绝；只复制不删除根目录文件 |
-| `custom lineage` | 名称（可选）、`--project`、`--json` | Custom 与上游的一致性报告 | 只读；目录内容哈希，改名不算修改 |
+| `custom import` | 配置名、`--from`、`--json` | 从已有目录导入为 Custom，锚定来源路径用于差异跟踪 | compose / Dockerfile 变体标准化为标准名；`.deck-source.json` 写入 `OriginPath` + `OriginKind=external` + 双基线哈希；只复制不删除源文件 |
+| `custom lineage` | 名称（可选）、`--project`、`--json` | Custom 与上游的一致性报告；外部来源时输出三方漂移判定 | 只读；`originDrift` ∈ in-sync / origin-changed / local-changed / both-changed / unavailable |
+| `custom sync` | 配置名、`--strategy`、`--project`、`--json` | 按策略处理外部来源与 Deck 副本的差异 | 策略 from-origin / to-origin / keep-local；写前自动备份到 `.backup-<时间戳>`；仅 `--json` 输出结构化结果 |
+| `discover` | `--root`（必填）、`--deep`、`--json` | 发现目录下已有的容器配置组（compose + Dockerfile + .env） | 只读；默认仅根目录，`--deep` 额外扫描 docker/deploy/dev 等常见子目录；按完整度分类并给出建议名称 |
 | `templates list` | 无 | 模板列表 | 只读本地模板目录 |
 | `templates config` | 无 | 仓库、分支、缓存配置 | 读取配置 |
 | `templates update` | 无 | 从配置仓库更新模板 | 配置分支浅克隆、稀疏检出、重试与临时目录清理 |

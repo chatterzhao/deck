@@ -12,6 +12,7 @@ import {
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
   buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildImagesImportArgs,
   buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs, buildTemplatesAdoptArgs,
+  buildCustomImportArgs, buildCustomSyncArgs,
 } from "./commands";
 import { OFFICIAL_TEMPLATE_REPOSITORY, canSwitchActiveRepo, type Snapshot } from "./domain";
 import CanvasView from "./CanvasView";
@@ -383,6 +384,14 @@ export default function App() {
     if (name?.trim()) void run(buildImagesImportArgs(name.trim(), buildEngine === "auto" ? "auto" : buildEngine));
   };
 
+  /** 把发现到的外部目录容器配置纳入当前项目为 Custom（记录来源，持续跟踪差异）。 */
+  const adoptExternalConfig = (directory: string, suggestedName: string) => {
+    const name = window.prompt(t("projects.adoptHint"), suggestedName);
+    if (!name?.trim()) return;
+    void run(buildCustomImportArgs(name.trim(), directory))
+      .then(() => { setNotice(t("projects.adopted").replace("{name}", name.trim())); void refresh(); });
+  };
+
   const snapshotOnly = (customName: string) => {
     const eng = buildEngine === "auto" ? "auto" : buildEngine;
     void run(buildImagesCreateArgs(customName, eng));
@@ -592,6 +601,7 @@ export default function App() {
             paths={projectPaths} activePath={project?.root ?? null} lang={lang} busy={busy}
             onOpenProject={(path) => void loadProject(path)}
             onOpenConfig={(path, custom) => openCanvasNode(`custom:${custom}`, path)}
+            onAdopt={adoptExternalConfig}
           />
         )}
 

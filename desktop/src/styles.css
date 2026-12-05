@@ -336,6 +336,21 @@ button.mini.primary { background: var(--node-custom-border); border-color: var(-
 .project-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .project-card { display: flex; flex-direction: column; gap: 10px; }
 .project-configs { display: flex; flex-wrap: wrap; gap: 6px; }
+.project-card-actions { display: flex; align-items: center; gap: 8px; }
+
+/* 已有配置发现与纳入 */
+.discover-panel { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.discover-list { display: flex; flex-direction: column; gap: 8px; }
+.discover-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel-soft, var(--panel));
+}
+.discover-item > div { min-width: 0; }
+.discover-item p { margin: 3px 0 0; font-size: var(--fs-small); }
+.discover-item-title { display: flex; align-items: center; gap: 8px; }
+.discover-item-title strong { font-size: var(--fs); }
+.badge-complete { color: var(--ok, var(--accent-link)); }
 
 /* Settings */
 .settings-view { display: flex; flex-direction: column; gap: 4px; }

@@ -139,6 +139,10 @@ your-project/
 | `deck custom list` | 列出 `.deck/custom` | 提供 Deck 配置视图 | 目录是否有完整 Dockerfile/Compose/.env |
 | `deck custom create` | 复制模板 + 修改 `PROJECT_NAME` | 模板筛选、名称校验、防覆盖 | 新配置来自哪个模板 |
 | `deck custom edit` | 无直接等价命令 | 显示配置文件路径；`--open` 使用系统默认程序打开首个现有配置文件 | 配置目录与关键文件是否完整 |
+| `deck custom import <name> --from <dir>` | 手工复制 Dockerfile/Compose | 把已有目录的容器配置纳入为 Custom，标准化文件名并锚定来源路径 | 源文件是否被改动、`custom lineage` 的差异跟踪 |
+| `deck custom lineage` | 无直接等价命令 | 报告 Custom 与模板或外部来源的一致性（含三方漂移） | 外部配置改了没有、Deck 副本改了没有 |
+| `deck custom sync <name> --strategy` | 手工比对并复制 | 按 from-origin / to-origin / keep-local 处理差异，写前自动备份 | 差异由谁覆盖、覆盖前的版本 |
+| `deck discover --root <dir> [--deep]` | `find` + 人工识别 | 发现目录下已有的容器配置组（compose + Dockerfile + .env） | 哪些已有项目可以纳入 Deck |
 | `deck custom clean [--yes]` | 删除 `.deck/custom/<name>` | 二次确认和路径安全校验；`--yes` 用于明确目标的自动化清理 | 目录是否位于 Deck 管理边界内 |
 | `deck templates list` | 列出 `.deck/templates` | 提供可用模板视图 | 模板来源和可用性 |
 | `deck templates update` | `git clone/pull` 模板仓库 | 按 `.deck/config.json` 同步并覆盖模板 | 远程模板仓库、分支和缓存策略 |

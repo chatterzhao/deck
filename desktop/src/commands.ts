@@ -121,3 +121,13 @@ export function buildImagesImportArgs(name: string, engine: string): string[] {
 export function buildTemplatesAdoptArgs(name: string, from: string): string[] {
   return ["templates", "adopt", name, "--from", from];
 }
+
+/** 把外部目录已有容器配置纳入为可编辑 Custom，并记录来源路径用于差异跟踪。 */
+export function buildCustomImportArgs(name: string, from: string): string[] {
+  return ["custom", "import", name, "--from", from, "--json"];
+}
+
+/** 处理外部来源与 Deck 副本的差异（显式决策）。 */
+export function buildCustomSyncArgs(name: string, strategy: "from-origin" | "to-origin" | "keep-local"): string[] {
+  return ["custom", "sync", name, "--strategy", strategy, "--json"];
+}

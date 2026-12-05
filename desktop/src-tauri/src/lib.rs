@@ -38,6 +38,86 @@ struct ResourceFile {
     size: u64,
 }
 
+/// 发现到的已有项目容器配置组（与 CLI `deck discover` 语义一致）。
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct DiscoveredConfig {
+    directory: String,
+    files: Vec<String>,
+    /// complete：compose + Dockerfile + .env 齐全；partial：仅部分文件。
+    completeness: String,
+    suggested_name: String,
+}
+
+const COMPOSE_FILE_NAMES: [&str; 4] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+const DOCKERFILE_NAMES: [&str; 3] = ["Dockerfile", "Dockerfile.dev", "dockerfile"];
+const COMMON_CONFIG_SUBDIRS: [&str; 6] = ["docker", "deploy", "dev", ".devcontainer", "container", "compose"];
+
+/// 扫描一个目录下是否有容器配置组；deep 时额外扫描常见配置子目录。只读，不写任何文件。
+fn discover_config_groups(root: &Path, deep: bool) -> Vec<DiscoveredConfig> {
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let mut candidates = vec![root.to_path_buf()];
+    if deep {
+        for sub in COMMON_CONFIG_SUBDIRS {
+            let path = root.join(sub);
+            if path.is_dir() {
+                candidates.push(path);
+            }
+        }
+    }
+    let mut results = Vec::new();
+    for dir in candidates {
+        let mut files = Vec::new();
+        for name in COMPOSE_FILE_NAMES {
+            if dir.join(name).is_file() {
+                files.push(name.to_string());
+            }
+        }
+        if let Some(name) = DOCKERFILE_NAMES.iter().find(|name| dir.join(name).is_file()) {
+            files.push((*name).to_string());
+        }
+        if dir.join(".env").is_file() {
+            files.push(".env".to_string());
+        }
+        if files.is_empty() {
+            continue;
+        }
+        let has_compose = files.iter().any(|f| COMPOSE_FILE_NAMES.contains(&f.as_str()));
+        let has_dockerfile = files.iter().any(|f| DOCKERFILE_NAMES.contains(&f.as_str()));
+        let has_env = files.iter().any(|f| f == ".env");
+        let suggested = safe_resource_name(dir.file_name().and_then(|n| n.to_str()));
+        results.push(DiscoveredConfig {
+            directory: dir.to_string_lossy().to_string(),
+            files,
+            completeness: if has_compose && has_dockerfile && has_env { "complete" } else { "partial" }.to_string(),
+            suggested_name: suggested,
+        });
+    }
+    results
+}
+
+/// 把目录名转为合法的 Deck 资源名。
+fn safe_resource_name(raw: Option<&str>) -> String {
+    let raw = raw.unwrap_or("").trim();
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '-' })
+        .collect();
+    let cleaned = cleaned.trim_matches('-');
+    if cleaned.is_empty() { "imported".to_string() } else { cleaned.to_string() }
+}
+
+#[tauri::command]
+fn discover_configs(root: String, deep: bool) -> Result<Vec<DiscoveredConfig>, String> {
+    let path = PathBuf::from(&root);
+    if !path.is_dir() {
+        return Err(format!("目录不存在: {root}"));
+    }
+    Ok(discover_config_groups(&path, deep))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResourceInfo {
@@ -320,6 +400,7 @@ pub fn run() {
             save_settings,
             read_ssh_aliases,
             scan_project,
+            discover_configs,
             inspect_project_root,
             save_template_source,
             read_config_file,
@@ -1128,6 +1209,37 @@ async fn terminal_close(state: tauri::State<'_, AppState>, id: String) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discover_config_groups_detects_variants_and_subdirs() {
+        let root = std::env::temp_dir().join(format!("deck-discover-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(root.join("docker")).unwrap();
+        fs::write(root.join("docker-compose.yml"), "services: {}").unwrap();
+        fs::write(root.join("docker/compose.yaml"), "services: {}").unwrap();
+        fs::write(root.join("docker/Dockerfile.dev"), "FROM alpine").unwrap();
+        fs::write(root.join("docker/.env"), "PROJECT_NAME=demo").unwrap();
+
+        let shallow = discover_config_groups(&root, false);
+        assert_eq!(shallow.len(), 1);
+        assert_eq!(shallow[0].completeness, "partial");
+        assert!(shallow[0].files.contains(&"docker-compose.yml".to_string()));
+
+        let deep = discover_config_groups(&root, true);
+        assert_eq!(deep.len(), 2);
+        let docker = deep.iter().find(|g| g.directory.ends_with("docker")).unwrap();
+        assert_eq!(docker.completeness, "complete");
+        assert_eq!(docker.suggested_name, "docker");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn safe_resource_name_sanitizes_and_falls_back() {
+        assert_eq!(safe_resource_name(Some("my-app")), "my-app");
+        assert_eq!(safe_resource_name(Some("My App!")), "My-App");
+        assert_eq!(safe_resource_name(Some("!!!")), "imported");
+        assert_eq!(safe_resource_name(None), "imported");
+    }
 
     #[test]
     fn operation_message_serializes_channel_contract() {
