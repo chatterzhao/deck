@@ -6,10 +6,33 @@ import { FitAddon } from "@xterm/addon-fit";
 type TerminalPanelProps = {
   cwd: string | null;
   command: string | null;
+  theme: "dark" | "light";
   onReady: (write: (command: string) => void) => void;
 };
 
-export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelProps) {
+// Keep the terminal in sync with the app's semantic palette instead of a fixed dark canvas.
+const TERMINAL_THEMES = {
+  dark: {
+    background: "#0b1220", foreground: "#d7e3f4", cursor: "#6ea8fe",
+    selectionBackground: "rgba(110, 168, 254, .32)",
+    black: "#0b1220", red: "#f87171", green: "#6ee7b7", yellow: "#ffc23d",
+    blue: "#6ea8fe", magenta: "#c4b5fd", cyan: "#67e8f9", white: "#f2f0eb",
+    brightBlack: "#66707c", brightRed: "#fca5a5", brightGreen: "#a7f3d0",
+    brightYellow: "#fde68a", brightBlue: "#93c5fd", brightMagenta: "#ddd6fe",
+    brightCyan: "#a5f3fc", brightWhite: "#ffffff",
+  },
+  light: {
+    background: "#f8fafc", foreground: "#1e3a5f", cursor: "#0d6efd",
+    selectionBackground: "rgba(13, 110, 253, .18)",
+    black: "#1e3a5f", red: "#b42318", green: "#067647", yellow: "#8a6100",
+    blue: "#0d6efd", magenta: "#6941c6", cyan: "#0e7490", white: "#f8fafc",
+    brightBlack: "#5e6773", brightRed: "#b42318", brightGreen: "#067647",
+    brightYellow: "#8a6100", brightBlue: "#0d6efd", brightMagenta: "#6941c6",
+    brightCyan: "#0e7490", brightWhite: "#0f1419",
+  },
+} as const;
+
+export default function TerminalPanel({ cwd, command, theme, onReady }: TerminalPanelProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -35,7 +58,7 @@ export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelPr
       cursorBlink: true,
       fontSize: 14,
       fontFamily: "Cascadia Code, Consolas, monospace",
-      theme: { background: "#0b1220", foreground: "#d7e3f4" },
+      theme: TERMINAL_THEMES[theme],
       convertEol: false,
     });
     const fit = new FitAddon();
@@ -101,6 +124,12 @@ export default function TerminalPanel({ cwd, command, onReady }: TerminalPanelPr
       terminal.dispose();
     };
   }, [cwd]);
+
+  // Theme changes must not recreate the terminal: that would kill the running shell session.
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (terminal) terminal.options.theme = TERMINAL_THEMES[theme];
+  }, [theme]);
 
   useEffect(() => {
     if (!command) return;

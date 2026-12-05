@@ -73,6 +73,9 @@ export default function App() {
   const [newRepoPath, setNewRepoPath] = useState("");
   const operationRef = useRef<string | null>(null);
   const terminalWriters = useRef(new Map<string, (command: string) => void>());
+  // Mirrors the latest loaded/saved preferences so an async save cannot re-write
+  // stale initial state after load_settings resolves (e.g. resetting theme to dark).
+  const settingsRef = useRef<Settings>({});
   const outputRef = useRef<HTMLPreElement>(null);
   const deckRef = useRef<DeckInfo | null>(null);
 
@@ -94,6 +97,7 @@ export default function App() {
 
   useEffect(() => {
     void invoke<Settings>("load_settings").then(async (s) => {
+      settingsRef.current = { ...s };
       if (s.engine) setEngine(s.engine);
       if (s.cliPath) setCliPath(s.cliPath);
       if (s.projects) setProjectPaths(s.projects);
@@ -113,16 +117,29 @@ export default function App() {
 
   const saveSettings = async (patch: Partial<Settings> = {}) => {
     const settings: Settings = {
-      engine: patch.engine ?? engine,
-      cliPath: patch.cliPath ?? cliPath,
-      projects: patch.projects ?? projectPaths,
-      activeProject: patch.activeProject ?? project?.root ?? null,
-      lang: patch.lang ?? lang,
-      theme: patch.theme ?? theme,
-      autoDownload: patch.autoDownload ?? autoDownload,
+      engine: patch.engine ?? settingsRef.current.engine ?? engine,
+      cliPath: patch.cliPath ?? settingsRef.current.cliPath ?? cliPath,
+      projects: patch.projects ?? settingsRef.current.projects ?? projectPaths,
+      activeProject: patch.activeProject ?? settingsRef.current.activeProject ?? project?.root ?? null,
+      lang: patch.lang ?? settingsRef.current.lang ?? lang,
+      theme: patch.theme ?? settingsRef.current.theme ?? theme,
+      autoDownload: patch.autoDownload ?? settingsRef.current.autoDownload ?? autoDownload,
     };
+    settingsRef.current = settings;
     await invoke("save_settings", { settings });
   };
+
+  // Keep the mirror in step with state changes that do not go through saveSettings
+  // (for example the CLI path detected at startup).
+  useEffect(() => {
+    settingsRef.current = {
+      ...settingsRef.current,
+      engine, cliPath,
+      projects: projectPaths.length ? projectPaths : settingsRef.current.projects,
+      activeProject: project?.root ?? settingsRef.current.activeProject,
+      lang, theme, autoDownload,
+    };
+  }, [engine, cliPath, projectPaths, project?.root, lang, theme, autoDownload]);
 
   const callJson = async (args: string[]): Promise<string> => {
     const current = deckRef.current;
@@ -713,7 +730,7 @@ export default function App() {
             }}>{t("terminal.closeTab")}</button>}
             <button onClick={() => setTerminalOpen(false)}>{t("terminal.hide")}</button>
           </div>
-          {activeTab && <TerminalPanel key={activeTab.id} cwd={activeTab.cwd} command={activeTab.command}
+          {activeTab && <TerminalPanel key={activeTab.id} cwd={activeTab.cwd} command={activeTab.command} theme={theme}
             onReady={(writer) => terminalWriters.current.set(activeTab.id, writer)} />}
         </section>
       )}

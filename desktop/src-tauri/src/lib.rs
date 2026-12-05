@@ -180,6 +180,12 @@ struct DesktopSettings {
     projects: Vec<String>,
     #[serde(default)]
     active_project: Option<String>,
+    #[serde(default)]
+    lang: Option<String>,
+    #[serde(default)]
+    theme: Option<String>,
+    #[serde(default)]
+    auto_download: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1415,5 +1421,29 @@ mod tests {
         let found = find_deck(Some(path.to_string_lossy().as_ref())).unwrap();
         assert_eq!(found, path);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn desktop_settings_persist_language_theme_and_update_preference() {
+        let input = r#"{"cliPath":"/bin/deck","engine":"podman","projects":["/p"],"activeProject":"/p","lang":"zh-CN","theme":"light","autoDownload":true}"#;
+        let settings: DesktopSettings = serde_json::from_str(input).unwrap();
+        assert_eq!(settings.lang.as_deref(), Some("zh-CN"));
+        assert_eq!(settings.theme.as_deref(), Some("light"));
+        assert_eq!(settings.auto_download, Some(true));
+
+        let saved = serde_json::to_string(&settings).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["lang"], "zh-CN");
+        assert_eq!(value["theme"], "light");
+        assert_eq!(value["autoDownload"], true);
+    }
+
+    #[test]
+    fn desktop_settings_accept_legacy_file_without_preferences() {
+        let legacy = r#"{"cliPath":"/bin/deck","engine":"podman","projects":["/p"],"activeProject":"/p"}"#;
+        let settings: DesktopSettings = serde_json::from_str(legacy).unwrap();
+        assert!(settings.lang.is_none());
+        assert!(settings.theme.is_none());
+        assert!(settings.auto_download.is_none());
     }
 }
