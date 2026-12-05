@@ -10,8 +10,10 @@ describe("i18n", () => {
   });
 
   it("interpolates variables", () => {
-    expect(translate("zh-CN", "repo.trying", { host: "github.com", format: "ssh" }))
-      .toBe("正在尝试 github.com 的 ssh 格式…");
+    expect(translate("zh-CN", "repo.sshAliasUsing", { alias: "gh" }))
+      .toBe("将使用 SSH 别名 gh 连接");
+    expect(translate("en", "repo.sshAliasUsing", { alias: "gh" }))
+      .toBe("Connecting with SSH alias gh");
   });
 
   it("falls back to the key when missing", () => {

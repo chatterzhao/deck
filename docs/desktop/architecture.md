@@ -53,7 +53,7 @@ CLI 发现顺序：同目录 `deck` → `DECK_CLI_PATH` → `PATH`；设置页�
 - 项目快照：`scan_project` 只读生成，字段见 `desktop/src/domain.ts`。
 - 血缘与一致性：`custom lineage --json` 提供 `.deck-source.json` 与目录内容哈希结果（`desktop/src/lineage.ts`）。哈希排除 `.deck-metadata`、`.deck-source.json` 和 `.env` 的 `PROJECT_NAME` 行——改名是 Deck 的预期行为，不算"用户修改"。
 - 偏好：`~/.deck/desktop/settings.json`，含 `projects`、`activeProject`、`engine`、`cliPath`、`lang`、`theme`、`autoDownload`、`updateChannel`。
-- 布局：画布节点坐标在会话内保留，刷新后复位。跨会话持久化尚未实现。
+- 布局：画布节点坐标按 `deck:layout:<projectRoot>` 存入 localStorage，`onNodeDragStop` 落盘、派生 nodes 时读回，刷新与重启后保留；项目间相互隔离。用户手动缩放/平移后，容器尺寸变化不再自动 `fitView` 覆盖视口。
 
 ## 6. 安全约束
 
@@ -77,6 +77,7 @@ Windows 需 WebView2 Runtime 与 MSVC Build Tools；macOS/Linux 用系统 WebVie
 
 ## 8. 已知限制
 
-- 画布拖拽布局不跨会话保留。
+- 画布节点位置跨会话保留；缩放/平移视口不持久化，重启后回到 fitView 默认视口。
+- 仓库节点绑定单个仓库；「设为当前」仅在项目没有 Custom / Images 时可用。一旦已派生下级节点，切换当前仓库会让血缘指向错误来源，因此被锁定；新增仓库统一走「＋ 添加仓库」。
 - 容器列表不采集端口 / CPU / 内存，实时状态以 `deck ps` 为准。
 - `.deck-metadata` 已统一为带 `format` / `schemaVersion` 标识的规范 JSON；旧的无标识 JSON 与 KEY=VALUE 仅只读兼容，可用 `deck images migrate` 升级。未运行迁移的旧快照仍会在桌面端按历史格式解析。

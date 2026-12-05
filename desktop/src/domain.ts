@@ -46,6 +46,16 @@ export type Snapshot = {
   hasVcs: boolean;
 };
 
+/**
+ * 是否允许切换当前模板仓库。
+ * 一旦项目派生过 Custom 或 Images，血缘链已经落在具体仓库的模板上；
+ * 切换 activeRepo 会让画布把已有节点画到另一个仓库名下，因此锁定。
+ */
+export function canSwitchActiveRepo(snapshot: Snapshot | null): boolean {
+  if (!snapshot) return true;
+  return snapshot.custom.length === 0 && snapshot.images.length === 0;
+}
+
 export const OFFICIAL_TEMPLATE_REPOSITORY = "https://gitee.com/zhaoquan/deck.git";
 
 /** 从一个仓库地址得到易读的展示名，便于用户在切换仓库时核对。 */

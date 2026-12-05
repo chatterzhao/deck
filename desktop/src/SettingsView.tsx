@@ -67,7 +67,7 @@ export default function SettingsView(props: Props) {
             <input value={cliPath} readOnly title={cliPath} />
           </label>
           <button className="small" onClick={onDetectCli}>{t("settings.detect")}</button>
-          <p className="muted">Deck Core 随应用一同安装；容器引擎在每个 images 构建或启动时选择。</p>
+          <p className="muted">{t("settings.cliCoreHint")}</p>
         </section>
 
         <section className="panel settings-section">

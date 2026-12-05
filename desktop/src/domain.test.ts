@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { buildStatusLabel, formatBytes, isValidRepository, repositoryLabel, tagsOf, type Resource } from "./domain";
+import { buildStatusLabel, canSwitchActiveRepo, formatBytes, isValidRepository, repositoryLabel, tagsOf, type Resource, type Snapshot } from "./domain";
 
 const resource = (overrides: Partial<Resource> = {}): Resource => ({
   name: "demo", path: "/tmp/demo", kind: "custom", complete: true,
   files: [], tags: [], ...overrides,
+});
+
+const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot => ({
+  root: "/tmp/demo",
+  templateSource: {
+    repository: "", branch: "main", cacheTtl: "24h", autoUpdate: true,
+    official: true, configured: false, custom: false,
+  },
+  templates: [], custom: [], images: [], customTracked: false, hasVcs: false,
+  ...overrides,
 });
 
 describe("domain primitives", () => {
@@ -23,5 +33,12 @@ describe("domain primitives", () => {
   it("falls back tags to name prefix", () => {
     expect(tagsOf(resource({ tags: ["dev"] }))).toEqual(["dev"]);
     expect(tagsOf(resource({ name: "nodejs-prod" }))).toEqual(["nodejs"]);
+  });
+
+  it("locks repo switching once a project has custom or images", () => {
+    expect(canSwitchActiveRepo(null)).toBe(true);
+    expect(canSwitchActiveRepo(snapshot())).toBe(true);
+    expect(canSwitchActiveRepo(snapshot({ custom: [resource()] }))).toBe(false);
+    expect(canSwitchActiveRepo(snapshot({ images: [resource({ kind: "image" })] }))).toBe(false);
   });
 });

@@ -1,12 +1,4 @@
-/**
- * 仓库地址智能规范化：用户输入任意常见格式，产出候选 https/ssh/gh 地址列表。
- * 网络探测由 CLI `templates repo add` 完成（它真正 clone），本模块只负责生成候选与分类错误。
- */
-
-export type RepoFormat = "https" | "ssh" | "gh-cli";
-
-export type RepoCandidate = { format: RepoFormat; url: string };
-
+/** 仓库地址解析：把用户输入的常见格式收敛成 host/owner/repo，供 SSH 别名匹配等场景使用。 */
 export function parseRepoSlug(input: string): { host: string; owner: string; repo: string } | null {
   const value = input.trim();
   if (!value) return null;
@@ -24,37 +16,4 @@ export function parseRepoSlug(input: string): { host: string; owner: string; rep
   if (url) return { host: url[1], owner: url[2], repo: url[3] };
 
   return null;
-}
-
-export function buildCandidates(input: string): RepoCandidate[] {
-  const slug = parseRepoSlug(input);
-  if (!slug) return [];
-  const { host, owner, repo } = slug;
-  const candidates: RepoCandidate[] = [
-    { format: "https", url: `https://${host}/${owner}/${repo}.git` },
-  ];
-  if (host === "github.com" || host === "gitee.com") {
-    candidates.push({ format: "ssh", url: `git@${host}:${owner}/${repo}.git` });
-  }
-  if (host === "github.com") {
-    candidates.push({ format: "gh-cli", url: `gh:${owner}/${repo}` });
-  }
-  return candidates;
-}
-
-export function isChinaUnfriendly(host: string): boolean {
-  return /github\.com/i.test(host);
-}
-
-/** 根据 CLI 错误文本区分网络失败与权限失败，给出准确提示。 */
-export function classifyRepoError(message: string, host: string): "network" | "auth" | "unknown" {
-  const text = message.toLowerCase();
-  if (/denied|permission|401|403|authentication|not found|private|could not read username|no such file/i.test(text)) {
-    return "auth";
-  }
-  if (/timed out|timeout|unable to access|could not resolve|network|connection|failed to connect|ssl|tls|502|503|dns/i.test(text)) {
-    return "network";
-  }
-  void host;
-  return "unknown";
 }

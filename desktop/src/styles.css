@@ -15,6 +15,9 @@
   --danger-border: #5b2b37;
   --ok: #4ade80;
   --warn: #fbbf24;
+  --notice-bg: #2a2516;
+  --notice-border: #6b5a2a;
+  --notice-text: #f5d67a;
   --code: #a8d3ff;
   --canvas-grid: #263453;
   --node-repo: #0c2a49;
@@ -50,6 +53,9 @@
   --danger-border: #fecaca;
   --ok: #15803d;
   --warn: #b45309;
+  --notice-bg: #fff8e6;
+  --notice-border: #e5c76b;
+  --notice-text: #7a4f00;
   --code: #1d4ed8;
   --canvas-grid: #c9d6e8;
   --node-repo: #dbeafe;
@@ -180,7 +186,8 @@ code { font-family: var(--mono); color: var(--code); }
 
 .notice-banner {
   margin-top: 12px; padding: 10px 12px;
-  background: #2a2516; border: 1px solid #6b5a2a;
+  background: var(--notice-bg); border: 1px solid var(--notice-border);
+  color: var(--notice-text);
   border-radius: 6px; display: flex; justify-content: space-between; gap: 10px;
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  ReactFlow, Background, Controls, Handle, Position, MarkerType,
+  ReactFlow, Background, Controls, Handle, Position, MarkerType, useNodesState,
   type Node, type Edge, type NodeProps, type NodeTypes, type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -24,6 +24,8 @@ type CanvasNodeData = {
   onInspect?: () => void;
   onSecondary?: () => void;
   secondaryLabel?: string;
+  secondaryDisabled?: boolean;
+  secondaryTitle?: string;
   onStart?: () => void;
   onStop?: () => void;
   onDelete?: () => void;
@@ -48,7 +50,7 @@ type CanvasProps = {
   onSelectRepo: (id: string) => void;
   onAddRepo: () => void;
   onAddProject: () => void;
-  onChangeRepo: () => void;
+  canSwitchRepo: boolean;
   onRefreshRepos: () => void;
   onUseTemplate: (template: string) => void;
   onCustomInit: () => void;
@@ -87,23 +89,24 @@ function KindNode({ data, selected }: NodeProps) {
       )}
 
       {node.secondaryLabel && (
-        <button className="canvas-secondary" title={node.secondaryLabel}
+        <button className="canvas-secondary nodrag nopan" title={node.secondaryTitle ?? node.secondaryLabel}
+          disabled={node.secondaryDisabled}
           onClick={(e) => { e.stopPropagation(); node.onSecondary?.(); }}>{node.secondaryLabel}</button>
       )}
 
       {node.kind === "container" && (
         <div className="canvas-container-controls">
-          <button className="mini primary" title={t("start")} disabled={!node.onStart}
+          <button className="mini primary nodrag nopan" title={t("start")} disabled={!node.onStart}
             onClick={(e) => { e.stopPropagation(); node.onStart?.(); }}>▶</button>
-          <button className="mini" title={t("stop")} disabled={!node.onStop}
+          <button className="mini nodrag nopan" title={t("stop")} disabled={!node.onStop}
             onClick={(e) => { e.stopPropagation(); node.onStop?.(); }}>■</button>
-          <button className="mini danger" title={t("delete")} disabled={!node.onDelete}
+          <button className="mini danger nodrag nopan" title={t("delete")} disabled={!node.onDelete}
             onClick={(e) => { e.stopPropagation(); node.onDelete?.(); }}>✕</button>
         </div>
       )}
 
       {node.onPlus && (
-        <button className="canvas-plus" title={plusTitle(node.kind, t)}
+        <button className="canvas-plus nodrag nopan" title={plusTitle(node.kind, t)}
           onClick={(e) => { e.stopPropagation(); node.onPlus?.(); }}>+</button>
       )}
       {node.kind !== "container" && <Handle type="source" position={Position.Right} className="canvas-handle" />}
@@ -142,10 +145,12 @@ function savePosition(projectRoot: string | null, id: string, position: { x: num
 export default function CanvasView(props: CanvasProps) {
   const {
     repos, activeRepo, templates, snapshot, projectRoot, lineage, drift, busy, lang,
-    onSelectRepo, onAddRepo, onAddProject, onChangeRepo, onRefreshRepos, onUseTemplate, onCustomInit,
+    onSelectRepo, onAddRepo, onAddProject, canSwitchRepo, onRefreshRepos, onUseTemplate, onCustomInit,
     onBuild, onStart, onStop, onDeleteContainer, onInspect, focusNode, engines, onBuildWithEngine,
   } = props;
-  const t = (key: string) => translate(lang, key);
+  // 稳定引用：nodes 的 useMemo 依赖 t，若每次渲染都换函数会导致节点数组重建，
+  // 进而让下面的受控同步 effect 在拖动过程中把实时位置打回。
+  const t = useCallback((key: string) => translate(lang, key), [lang]);
 
   const lineageMap = useMemo(() => {
     const map = new Map<string, CustomLineage>();
@@ -169,7 +174,14 @@ export default function CanvasView(props: CanvasProps) {
           badge: repo.official ? t("detail.official") : t("detail.custom"),
           badgeKind: repo.official ? "readonly" : "editable", path: repo.path,
           onPlus: onAddRepo,
-          onSecondary: onChangeRepo, secondaryLabel: t("canvas.changeRepo"),
+          ...(repo.id === activeRepo?.id ? {} : {
+            // 仓库节点只绑定自身；「设为当前」是切换 activeRepo 的唯一入口，
+            // 一旦项目已派生 Custom/Images 就锁定，避免画布血缘指向错误仓库。
+            onSecondary: canSwitchRepo ? () => onSelectRepo(repo.id) : undefined,
+            secondaryLabel: t("canvas.setActiveRepo"),
+            secondaryDisabled: !canSwitchRepo,
+            secondaryTitle: canSwitchRepo ? t("canvas.setActiveRepoHint") : t("canvas.repoLockedHint"),
+          }),
           onInspect: () => onInspect({ kind: "repo", repo }),
           lang,
         } as CanvasNodeData,
@@ -288,11 +300,23 @@ export default function CanvasView(props: CanvasProps) {
       if (position) node.position = position;
     }
     return { nodes, edges };
-  }, [projectRoot, repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onChangeRepo,
-      onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, onAddProject, focusNode, engines, onBuildWithEngine, t]);
+  }, [projectRoot, repos, activeRepo, templates, snapshot, lineageMap, drift, busy, lang, onAddRepo, onSelectRepo,
+      canSwitchRepo, onUseTemplate, onBuild, onStart, onStop, onDeleteContainer, onInspect, onCustomInit, onAddProject,
+      focusNode, engines, onBuildWithEngine, t]);
 
+  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
   const flowRef = useRef<ReactFlowInstance<Node, Edge> | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
+  const userNavigatedRef = useRef(false);
+
+  // 领域数据派生出的 nodes 已带 localStorage 中的持久化位置，是位置的权威来源。
+  // 拖动中跳过同步：onNodesChange 正在实时更新 rfNodes，此时回灌会把位置打回起点。
+  // 1544315 的回归正是用 current 的旧 position 覆盖新 nodes；这里只保留"拖动中"这一种情形。
+  useEffect(() => {
+    if (draggingRef.current) return;
+    setRfNodes(nodes);
+  }, [nodes, setRfNodes]);
 
   const focusFirst = useCallback(() => {
     const first = nodes.find((node) => node.id.startsWith("repo:")) ?? nodes[0];
@@ -301,13 +325,17 @@ export default function CanvasView(props: CanvasProps) {
   }, [nodes]);
 
   // 终端抽屉开关会改变画布容器尺寸；尺寸变化后重算 fitView，避免节点被挤出可视区。
+  // 用户已手动导航（拖节点/缩放/平移）时不再自动 fitView，以免覆盖手动视口。
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     let timer: number | undefined;
     const observer = new ResizeObserver(() => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => flowRef.current?.fitView({ padding: 0.15, maxZoom: 1, duration: 200 }), 120);
+      timer = window.setTimeout(() => {
+        if (!flowRef.current || userNavigatedRef.current) return;
+        flowRef.current.fitView({ padding: 0.15, maxZoom: 1, duration: 200 });
+      }, 120);
     });
     observer.observe(stage);
     return () => { observer.disconnect(); window.clearTimeout(timer); };
@@ -334,13 +362,21 @@ export default function CanvasView(props: CanvasProps) {
       </div>
       <div className="canvas-stage" ref={stageRef}>
         <ReactFlow
-          nodes={nodes} edges={edges} nodeTypes={nodeTypes}
-          onNodeDragStop={(_, node) => savePosition(projectRoot, node.id, node.position)}
+          nodes={rfNodes} edges={edges} nodeTypes={nodeTypes}
+          onNodesChange={onNodesChange}
+          onNodeDragStart={() => { draggingRef.current = true; userNavigatedRef.current = true; }}
+          onNodeDragStop={(_, node) => {
+            draggingRef.current = false;
+            savePosition(projectRoot, node.id, node.position);
+          }}
+          onMoveEnd={(event) => { if (event) userNavigatedRef.current = true; }}
           onInit={(instance) => {
             flowRef.current = instance;
             // 挂载时不立刻 fitView：此时终端抽屉/布局可能仍在变化，容器尺寸不稳定，
             // ReactFlow 会以错误尺寸算出 transform，把节点移出视口。
-            requestAnimationFrame(() => requestAnimationFrame(() => instance.fitView({ padding: 0.15, maxZoom: 1 })));
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              if (!userNavigatedRef.current) instance.fitView({ padding: 0.15, maxZoom: 1 });
+            }));
           }}
           minZoom={0.2} maxZoom={2} proOptions={{ hideAttribution: true }}
           nodesDraggable nodesConnectable={false} elementsSelectable

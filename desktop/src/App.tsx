@@ -6,14 +6,14 @@ import ContainerListView from "./ContainerListView";
 import SettingsView from "./SettingsView";
 import ProjectListView from "./ProjectListView";
 import { translate, type Lang } from "./i18n";
-import { buildCandidates, classifyRepoError, isChinaUnfriendly, parseRepoSlug } from "./repoUrl";
+import { parseRepoSlug } from "./repoUrl";
 import {
   buildLifecycleArgs, buildStartArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
   buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildImagesImportArgs,
   buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs, buildTemplatesAdoptArgs,
 } from "./commands";
-import { OFFICIAL_TEMPLATE_REPOSITORY, type Snapshot } from "./domain";
+import { OFFICIAL_TEMPLATE_REPOSITORY, canSwitchActiveRepo, type Snapshot } from "./domain";
 import CanvasView from "./CanvasView";
 import NodeInspector, { type InspectTarget } from "./NodeInspector";
 import { parseLineage, type LineageReport } from "./lineage";
@@ -64,9 +64,6 @@ export default function App() {
   const [lang, setLang] = useState<Lang>("zh-CN");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [autoDownload, setAutoDownload] = useState(false);
-  const [changeRepoOpen, setChangeRepoOpen] = useState(false);
-  const [changeRepoInput, setChangeRepoInput] = useState("");
-  const [changeRepoLog, setChangeRepoLog] = useState<string[]>([]);
   const [showAddRepo, setShowAddRepo] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ container: string; image: string } | null>(null);
   const [newRepoUrl, setNewRepoUrl] = useState("");
@@ -239,7 +236,7 @@ export default function App() {
           official: true, configured: false, custom: false,
         },
       });
-      setNotice("请在下方终端完成 deck start 的提示，然后点击“刷新”。");
+      setNotice(t("notice.terminalStartHint"));
       await rememberProject(path);
       const id = crypto.randomUUID();
       setTabs([{ id, label: "deck start", cwd: path, command: `${quote(deck?.path ?? "deck")} start\r` }]);
@@ -309,7 +306,7 @@ export default function App() {
     try {
       const result = JSON.parse(await callJson(buildRepoAddArgs(repository, branch, path)));
       if (!result.success) { setError(`添加仓库失败: ${(result.logs ?? []).join(" ")}`); return; }
-      setNotice("仓库已添加。点击节点可查看与拉取模板。");
+      setNotice(t("notice.addRepoDone"));
       await loadRepos();
       if (result.repository?.id) setActiveRepoId(result.repository.id);
     } catch (e) { setError(`添加仓库失败: ${String(e)}`); }
@@ -346,18 +343,18 @@ export default function App() {
       });
       setFileDirty(false);
       await refresh();
-      setNotice("已保存到项目 .deck/custom。请填写提交信息并提交到项目 git。");
+      setNotice(t("notice.savedCustom"));
     } catch (e) { setError(String(e)); }
   };
 
   const derive = (customName: string) => {
-    if (!project) { setNotice("请先打开一个项目。"); return; }
+    if (!project) { setNotice(t("notice.noProject")); return; }
     if (inspect?.kind !== "template") return;
     void run(buildTemplateUseArgs(customName, inspect.template.name));
   };
 
   const adoptProject = async () => {
-    if (!project) { setNotice("请先打开一个项目。"); return; }
+    if (!project) { setNotice(t("notice.noProject")); return; }
     const name = window.prompt(t("canvas.addProjectDesc"), project.root.split(/[\\/]/).filter(Boolean).at(-1) ?? "adopted");
     if (!name?.trim()) return;
     void run(buildTemplatesAdoptArgs(name.trim(), project.root))
@@ -410,7 +407,7 @@ export default function App() {
       await invoke("git_custom_commit", { root: project.root, name, message });
       setCommitMessage("");
       await gitRefresh(name);
-      setNotice("已提交到项目 git。可在节点详情中推送。");
+      setNotice(t("notice.committed"));
     } catch (e) { setError(String(e)); }
   };
 
@@ -418,7 +415,7 @@ export default function App() {
     if (!project) return;
     try {
       const output = await invoke<string>("git_push", { root: project.root });
-      setNotice(output ? `推送完成：${output}` : "推送完成。");
+      setNotice(t("notice.pushed"));
     } catch (e) { setError(String(e)); }
   };
 
@@ -492,42 +489,6 @@ export default function App() {
   };
   const restart = (imageName: string) => { void run(buildLifecycleArgs("restart", imageName, engine)); };
 
-  /** 更换模板仓库：尝试 https → ssh → gh 候选，首个 clone 成功即写入登记。 */
-  const tryChangeRepo = async () => {
-    const candidates = buildCandidates(changeRepoInput);
-    if (!candidates.length) {
-      setChangeRepoLog([t("repo.failAll")]);
-      return;
-    }
-    const slug = parseRepoSlug(changeRepoInput);
-    const host = slug?.host ?? "unknown";
-    setChangeRepoLog([t("repo.trying").replace("{host}", host).replace("{format}", candidates[0].format)]);
-    let lastError = "";
-    for (const candidate of candidates) {
-      try {
-        const result = JSON.parse(await callJson(buildRepoAddArgs(candidate.url, "main", "")));
-        if (result.success) {
-          setChangeRepoLog([t("repo.success").replace("{url}", candidate.url)]);
-          await loadRepos();
-          if (result.repository?.id) setActiveRepoId(result.repository.id);
-          return;
-        }
-        lastError = (result.logs ?? []).join(" ");
-      } catch (e) { lastError = String(e); }
-      setChangeRepoLog((current) => [...current,
-        t("repo.trying").replace("{host}", host).replace("{format}", candidate.format)]);
-    }
-    const kind = classifyRepoError(lastError, host);
-    if (kind === "network") {
-      setChangeRepoLog((current) => [...current,
-        t("repo.failNetwork").replace("{host}", host) + (isChinaUnfriendly(host) ? "" : "")]);
-    } else if (kind === "auth") {
-      setChangeRepoLog((current) => [...current, t("repo.failAuth").replace("{host}", host)]);
-    } else {
-      setChangeRepoLog((current) => [...current, t("repo.failAll"), lastError]);
-    }
-  };
-
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -569,10 +530,16 @@ export default function App() {
             drift={drift}
             busy={busy}
             lang={lang}
-            onSelectRepo={setActiveRepoId}
+            onSelectRepo={(id) => {
+              if (!canSwitchActiveRepo(project)) {
+                setNotice(t("canvas.repoLockedHint"));
+                return;
+              }
+              setActiveRepoId(id);
+            }}
             onAddRepo={() => setShowAddRepo(true)}
             onAddProject={() => void adoptProject()}
-            onChangeRepo={() => { setChangeRepoInput(""); setChangeRepoLog([]); setChangeRepoOpen(true); }}
+            canSwitchRepo={canSwitchActiveRepo(project)}
             onRefreshRepos={() => void loadRepos()}
             onUseTemplate={(template) => {
               if (!project) { setNotice(t("containers.noContext")); return; }
@@ -615,7 +582,7 @@ export default function App() {
           <SettingsView
             lang={lang} theme={theme} version={deck?.version ?? "1.0.0"}
             cliPath={cliPath} autoDownload={autoDownload}
-            onLang={(value: Lang) => { setLang(value); void saveSettings({ lang: value }); }}
+            onLang={(value: Lang) => { setLang(value); setNotice(null); void saveSettings({ lang: value }); }}
             onTheme={(value: "dark" | "light") => { setTheme(value); void saveSettings({ theme: value }); }}
             onDetectCli={() => void loadDeck(cliPath)}
             onAutoDownload={(value: boolean) => { setAutoDownload(value); void saveSettings({ autoDownload: value }); }}
@@ -639,26 +606,6 @@ export default function App() {
               <button className="danger" onClick={() => performDelete("withSnapshot")}>
                 <strong>{t("delete.withSnapshot")}</strong><br /><small>{t("delete.withSnapshotDesc")}</small>
               </button>
-            </section>
-          </div>
-        )}
-
-        {changeRepoOpen && (
-          <div className="modal-backdrop" onClick={() => setChangeRepoOpen(false)}>
-            <section className="modal" onClick={(event) => event.stopPropagation()}>
-              <div className="panel-heading">
-                <div><p className="eyebrow">REPOSITORY</p><h2>{t("repo.changeTitle")}</h2></div>
-                <button className="small" onClick={() => setChangeRepoOpen(false)}>{t("close")}</button>
-              </div>
-              <p className="muted">{t("repo.changeHint")}</p>
-              <label>{t("repo.url")}
-                <input value={changeRepoInput} onChange={(e) => setChangeRepoInput(e.target.value)}
-                  placeholder="github.com/owner/repo 或 git@gitee.com:owner/repo.git" />
-              </label>
-              <button className="primary" disabled={busy || !changeRepoInput.trim()} onClick={() => void tryChangeRepo()}>
-                {t("confirm")}
-              </button>
-              {changeRepoLog.map((line, i) => <p key={i} className="muted">{line}</p>)}
             </section>
           </div>
         )}
