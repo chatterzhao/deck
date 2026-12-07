@@ -48,7 +48,9 @@ export default function App() {
   const [engine, setEngine] = useState("podman");
   const [lines, setLines] = useState<OutputLine[]>([]);
   const [busy, setBusy] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(true);
+  const [terminalOpen, setTerminalOpen] = useState(() => {
+    try { return localStorage.getItem("deck:terminalOpen") !== "false"; } catch { return true; }
+  });
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [repos, setRepos] = useState<Repo[]>([]);
@@ -120,6 +122,9 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+  useEffect(() => {
+    try { localStorage.setItem("deck:terminalOpen", String(terminalOpen)); } catch { /* 隐私模式降级 */ }
+  }, [terminalOpen]);
 
   const saveSettings = async (patch: Partial<Settings> = {}) => {
     const settings: Settings = {
