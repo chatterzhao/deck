@@ -410,6 +410,15 @@ button.mini.primary { background: var(--node-custom-border); border-color: var(-
 .modal > button small { color: var(--muted); }
 .prompt-modal { width: min(440px, 92vw); }
 .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.palette-modal { width: min(520px, 92vw); }
+.palette-results { display: flex; flex-direction: column; gap: 3px; max-height: 320px; overflow-y: auto; }
+.palette-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  width: 100%; padding: 8px 10px; text-align: left; font-weight: 500;
+  background: transparent; border-color: transparent;
+}
+.palette-item.active { background: var(--accent-soft); border-color: var(--accent); }
+.palette-item small { color: var(--faint); font-size: var(--fs-small); }
 
 /* Operations output + terminal drawer */
 .output-panel { display: flex; flex-direction: column; }

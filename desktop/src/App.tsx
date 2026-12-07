@@ -6,6 +6,7 @@ import ContainerListView from "./ContainerListView";
 import SettingsView from "./SettingsView";
 import ProjectListView from "./ProjectListView";
 import { PromptModal } from "./components";
+import CommandPalette, { type PaletteAction } from "./CommandPalette";
 import type { PromptConfig } from "./prompt";
 import { translate, type Lang } from "./i18n";
 import { parseRepoSlug } from "./repoUrl";
@@ -77,6 +78,7 @@ export default function App() {
   const [selectedAlias, setSelectedAlias] = useState<string>("");
   const [newRepoPath, setNewRepoPath] = useState("");
   const [prompt, setPrompt] = useState<{ config: PromptConfig; resolve: (value: string | null) => void } | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const askName = useCallback((config: PromptConfig) =>
     new Promise<string | null>((resolve) => setPrompt({ config, resolve })), []);
   const operationRef = useRef<string | null>(null);
@@ -131,6 +133,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (paletteOpen) { setPaletteOpen(false); return; }
         if (prompt) { const resolve = prompt.resolve; setPrompt(null); resolve(null); return; }
         if (deleteTarget) { setDeleteTarget(null); return; }
         if (showAddRepo) { setShowAddRepo(false); return; }
@@ -138,8 +141,10 @@ export default function App() {
         return;
       }
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      const typing = Boolean(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable));
       if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.key.toLowerCase() === "k") { event.preventDefault(); setPaletteOpen((open) => !open); return; }
+      if (typing) return;
       if (["1", "2", "3", "4"].includes(event.key)) {
         event.preventDefault();
         setView((["canvas", "containers", "projects", "settings"] as const)[Number(event.key) - 1]);
@@ -149,7 +154,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [prompt, deleteTarget, showAddRepo, inspect]);
+  }, [prompt, deleteTarget, showAddRepo, inspect, paletteOpen]);
 
   const saveSettings = async (patch: Partial<Settings> = {}) => {
     const settings: Settings = {
@@ -548,6 +553,22 @@ export default function App() {
     return null;
   };
 
+  const paletteActions: PaletteAction[] = [
+    { id: "open", label: t("openProject"), run: () => void chooseProject() },
+    { id: "canvas", label: t("nav.canvas"), hint: "⌘/Ctrl + 1", run: () => { setView("canvas"); setInspect(null); setFile(null); } },
+    { id: "containers", label: t("nav.containers"), hint: "⌘/Ctrl + 2", run: () => setView("containers") },
+    { id: "projects", label: t("nav.projects"), hint: "⌘/Ctrl + 3", run: () => setView("projects") },
+    { id: "settings", label: t("nav.settings"), hint: "⌘/Ctrl + 4", run: () => setView("settings") },
+    { id: "refresh", label: t("refresh"), run: () => void refresh() },
+    { id: "doctor", label: t("nav.diagnose"), run: () => void run(["doctor", "--engine", engine]) },
+    { id: "terminal", label: t("nav.terminal"), hint: "⌘/Ctrl + `", run: () => setTerminalOpen((open) => !open) },
+    { id: "repo", label: t("addRepo"), run: () => setShowAddRepo(true) },
+    ...(project?.custom ?? []).map((custom) => ({
+      id: `custom:${custom.name}`, label: custom.name, hint: t("node.custom"),
+      run: () => openCanvasNode(`custom:${custom.name}`),
+    })),
+  ];
+
   const stop = (imageName: string) => { void run(buildLifecycleArgs("stop", imageName, engine)); };
 
   const performDelete = (mode: "container" | "withImage" | "withSnapshot") => {
@@ -673,6 +694,10 @@ export default function App() {
             onDetectCli={() => void loadDeck(cliPath)}
             onAutoDownload={(value: boolean) => { setAutoDownload(value); void saveSettings({ autoDownload: value }); }}
           />
+        )}
+
+        {paletteOpen && (
+          <CommandPalette lang={lang} actions={paletteActions} onClose={() => setPaletteOpen(false)} />
         )}
 
         {deleteTarget && (
