@@ -121,15 +121,15 @@ function RepoDetail({ repo, busy, lang, onPull }: { repo: Repo; busy: boolean; l
   return (
     <>
       <dl className="inspect-facts">
-        <div><dt>标识</dt><dd>{repo.id}</dd></div>
-        <div><dt>分支</dt><dd>{repo.branch}</dd></div>
-        <div><dt>本地路径</dt><dd>{repo.path}</dd></div>
-        <div><dt>模板数</dt><dd>{repo.templateCount}</dd></div>
-        <div><dt>状态</dt><dd>{repo.official ? "官方 · 只读" : "自有 · 可编辑"}</dd></div>
+        <div><dt>{t("detail.id")}</dt><dd>{repo.id}</dd></div>
+        <div><dt>{t("detail.branch")}</dt><dd>{repo.branch}</dd></div>
+        <div><dt>{t("detail.path")}</dt><dd>{repo.path}</dd></div>
+        <div><dt>{t("detail.templateCount")}</dt><dd>{repo.templateCount}</dd></div>
+        <div><dt>{t("detail.status")}</dt><dd>{repo.official ? t("detail.official") : t("detail.custom")}</dd></div>
       </dl>
-      <button className="primary small" disabled={busy} onClick={() => onPull(repo.id)}>拉取最新模板</button>
+      <button className="primary small" disabled={busy} onClick={() => onPull(repo.id)}>{t("detail.pull")}</button>
       {repo.error && <p className="warn-text">{repo.error}</p>}
-      <p className="muted">模板在画布上显示为节点，点击可查看文件并从它派生 Custom。</p>
+      <p className="muted">{t("detail.repoHint")}</p>
     </>
   );
 }
@@ -144,16 +144,16 @@ function TemplateDetail({ template, busy, lang, deriveName, onDeriveName, onDeri
   const t = (key: string) => translate(lang, key);
   return (
     <>
-      <p className="muted">模板每次从仓库同步，不能直接编辑。派生到项目的 Custom 后即可修改。</p>
-      <p className="detail-title">派生为 Custom</p>
+      <p className="muted">{t("detail.templateHint")}</p>
+      <p className="detail-title">{t("detail.derive")}</p>
       <div className="inspect-row">
-        <input value={deriveName} onChange={(e) => onDeriveName(e.target.value)} placeholder="自定义名称" />
-        <button className="primary small" disabled={busy || !deriveName.trim()} onClick={() => onDerive(deriveName.trim())}>派生</button>
+        <input value={deriveName} onChange={(e) => onDeriveName(e.target.value)} placeholder={t("detail.deriveName")} />
+        <button className="primary small" disabled={busy || !deriveName.trim()} onClick={() => onDerive(deriveName.trim())}>{t("detail.derive")}</button>
       </div>
-      <p className="hint">默认沿用模板名；想复制多份就改成不同名字。</p>
-      <p className="detail-title">模板文件（只读）</p>
-      <FileList files={template.files} selected={file?.name ?? null} onSelect={onSelectFile} />
-      {file && <FileEditor value={file.content} dirty={false} readOnly onChange={() => {}} onSave={() => {}} />}
+      <p className="hint">{t("detail.deriveHint")}</p>
+      <p className="detail-title">{t("detail.templateFiles")}</p>
+      <FileList files={template.files} selected={file?.name ?? null} onSelect={onSelectFile} lang={lang} />
+      {file && <FileEditor value={file.content} dirty={false} readOnly onChange={() => {}} onSave={() => {}} lang={lang} />}
     </>
   );
 }
@@ -173,33 +173,33 @@ function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, 
   return (
     <>
       <div className={`inspect-badge badge-${badge.kind}`}>{badge.text}</div>
-      {lineage?.source?.template && <p className="hint">来源模板：{lineage.source.template}</p>}
-      <p className="detail-title">配置文件</p>
-      <FileList files={custom.files} selected={file?.name ?? null} onSelect={onSelectFile} />
+      {lineage?.source?.template && <p className="hint">{t("detail.source")}: {lineage.source.template}</p>}
+      <p className="detail-title">{t("detail.configFiles")}</p>
+      <FileList files={custom.files} selected={file?.name ?? null} onSelect={onSelectFile} lang={lang} />
       {file?.editable && (
         <FileEditor value={file.content} dirty={fileDirty} readOnly={false}
-          onChange={onFileChange} onSave={onSaveFile} />
+          onChange={onFileChange} onSave={onSaveFile} lang={lang} />
       )}
       <p className="detail-title">{t("build.engine")}</p>
       <select value={engine} onChange={(e) => onEngine(e.target.value)}>
         {engines.map((item) => <option key={item} value={item}>{item}</option>)}
       </select>
       <div className="inspect-row gap">
-        <button className="primary small" disabled={busy} onClick={() => onBuild(custom.name)}>一步到位：构建并启动 →</button>
+        <button className="primary small" disabled={busy} onClick={() => onBuild(custom.name)}>{t("detail.buildStart")}</button>
         <button className="small" disabled={busy} title={t("build.snapshotHint")} onClick={() => onSnapshot(custom.name)}>{t("build.snapshotOnly")}</button>
         <button className="small" disabled={busy} title={t("image.importRootHint")} onClick={onImportRoot}>{t("image.importRoot")}</button>
-        <button className="danger small" disabled={busy} onClick={() => onDelete(custom.name)}>删除</button>
+        <button className="danger small" disabled={busy} onClick={() => onDelete(custom.name)}>{t("delete")}</button>
       </div>
 
-      <p className="detail-title">项目 git</p>
+      <p className="detail-title">{t("detail.git")}</p>
       <div className="inspect-row">
-        <input value={commitMessage} onChange={(e) => onCommitMessage(e.target.value)} placeholder="提交信息" />
-        <button className="small" disabled={busy} onClick={() => onGitRefresh(custom.name)}>查看变更</button>
+        <input value={commitMessage} onChange={(e) => onCommitMessage(e.target.value)} placeholder={t("detail.commitMessage")} />
+        <button className="small" disabled={busy} onClick={() => onGitRefresh(custom.name)}>{t("detail.showChanges")}</button>
       </div>
       {changes.length > 0 && <ul className="inspect-changes">{changes.map((line, i) => <li key={i}>{line}</li>)}</ul>}
       <div className="inspect-row gap">
-        <button className="small" disabled={busy || !commitMessage.trim()} onClick={() => onGitCommit(custom.name, commitMessage.trim())}>提交</button>
-        <button className="small" disabled={busy} onClick={onGitPush}>推送</button>
+        <button className="small" disabled={busy || !commitMessage.trim()} onClick={() => onGitCommit(custom.name, commitMessage.trim())}>{t("detail.commit")}</button>
+        <button className="small" disabled={busy} onClick={onGitPush}>{t("detail.push")}</button>
       </div>
     </>
   );
@@ -215,22 +215,22 @@ function ImageDetail({ image, drift, busy, lang, file, onSelectFile, onRebuild }
     <>
       <div className="inspect-badge badge-readonly">{t("image.readonlyTitle")}</div>
       {drifted ? (
-        <div className="inspect-badge badge-modified">配置已变更 · 当前容器仍是旧配置</div>
+        <div className="inspect-badge badge-modified">{t("detail.drifted")}</div>
       ) : (
-        <div className="inspect-badge badge-same">与来源 Custom 一致</div>
+        <div className="inspect-badge badge-same">{t("detail.consistent")}</div>
       )}
       <p className="muted">{t("image.readonlyDesc")}</p>
       <dl className="inspect-facts">
-        <div><dt>来源</dt><dd>{image.sourceConfig?.split(/[\\/]/).pop() ?? "未知"}</dd></div>
-        <div><dt>构建时间</dt><dd>{image.createdAt ?? "未知"}</dd></div>
-        <div><dt>状态</dt><dd>{image.buildStatus ?? "未知"}</dd></div>
+        <div><dt>{t("detail.source")}</dt><dd>{image.sourceConfig?.split(/[\\/]/).pop() ?? t("unknown")}</dd></div>
+        <div><dt>{t("detail.createdAt")}</dt><dd>{image.createdAt ?? t("unknown")}</dd></div>
+        <div><dt>{t("detail.status")}</dt><dd>{image.buildStatus ?? t("unknown")}</dd></div>
         <div><dt>{t("containers.engine")}</dt><dd>{image.engine ?? "auto"}</dd></div>
       </dl>
-      <p className="detail-title">快照文件（只读）</p>
-      <FileList files={image.files} selected={file?.name ?? null} onSelect={onSelectFile} />
-      {file && <FileEditor value={file.content} dirty={false} readOnly onChange={() => {}} onSave={() => {}} />}
-      <button className="primary small" disabled={busy} onClick={() => onRebuild(image.sourceConfig?.split(/[\\/]/).pop() ?? "")}>重新构建新快照</button>
-      {drifted && <p className="hint">旧快照保留可回滚；不会覆盖现有快照。</p>}
+      <p className="detail-title">{t("detail.snapshotFiles")}</p>
+      <FileList files={image.files} selected={file?.name ?? null} onSelect={onSelectFile} lang={lang} />
+      {file && <FileEditor value={file.content} dirty={false} readOnly onChange={() => {}} onSave={() => {}} lang={lang} />}
+      <button className="primary small" disabled={busy} onClick={() => onRebuild(image.sourceConfig?.split(/[\\/]/).pop() ?? "")}>{t("detail.rebuild")}</button>
+      {drifted && <p className="hint">{t("detail.rebuildHint")}</p>}
     </>
   );
 }
@@ -244,14 +244,14 @@ function ContainerDetail({ image, busy, lang, onLifecycle, onShell }: {
   return (
     <>
       <div className={`inspect-badge ${image.buildStatus === "Running" ? "badge-same" : "badge-independent"}`}>
-        {image.buildStatus ?? "状态未知"}
+        {image.buildStatus ?? t("unknown")}
       </div>
-      <p className="muted">容器由 images 快照启动，项目根目录挂载到 /workspace。</p>
+      <p className="muted">{t("detail.containerHint")}</p>
       <div className="inspect-actions">
-        <button className="small" disabled={busy} onClick={() => onLifecycle("stop", image.name)}>停止</button>
-        <button className="small" disabled={busy} onClick={() => onLifecycle("restart", image.name)}>重启</button>
-        <button className="small" disabled={busy} onClick={() => onLifecycle("logs", image.name)}>日志</button>
-        <button className="small" disabled={busy} onClick={() => onShell(image.name)}>Shell</button>
+        <button className="small" disabled={busy} onClick={() => onLifecycle("stop", image.name)}>{t("stop")}</button>
+        <button className="small" disabled={busy} onClick={() => onLifecycle("restart", image.name)}>{t("restart")}</button>
+        <button className="small" disabled={busy} onClick={() => onLifecycle("logs", image.name)}>{t("logs")}</button>
+        <button className="small" disabled={busy} onClick={() => onShell(image.name)}>{t("shell")}</button>
       </div>
     </>
   );

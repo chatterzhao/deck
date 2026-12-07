@@ -408,6 +408,8 @@ button.mini.primary { background: var(--node-custom-border); border-color: var(-
 .modal input { width: 100%; }
 .modal > button { text-align: left; padding: 10px 12px; }
 .modal > button small { color: var(--muted); }
+.prompt-modal { width: min(440px, 92vw); }
+.prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* Operations output + terminal drawer */
 .output-panel { display: flex; flex-direction: column; }

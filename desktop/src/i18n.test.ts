@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { translate, type Lang } from "./i18n";
+import { dictionary, translate, type Lang } from "./i18n";
 
 describe("i18n", () => {
   it("has Chinese and English strings for core navigation", () => {
@@ -19,5 +19,16 @@ describe("i18n", () => {
   it("falls back to the key when missing", () => {
     const lang: Lang = "en";
     expect(translate(lang, "__not_defined__")).toBe("__not_defined__");
+  });
+
+  it("keeps Chinese and English dictionaries in sync", () => {
+    expect(Object.keys(dictionary("en")).sort()).toEqual(Object.keys(dictionary("zh-CN")).sort());
+  });
+
+  it("has no Chinese residue in the English dictionary", () => {
+    const cjk = /[\u3400-\u9fff\uf900-\ufaff]/;
+    for (const [key, value] of Object.entries(dictionary("en"))) {
+      expect(cjk.test(value), `en.${key} contains Chinese: ${value}`).toBe(false);
+    }
   });
 });

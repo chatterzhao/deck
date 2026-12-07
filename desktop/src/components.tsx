@@ -1,6 +1,8 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Resource, ResourceFile } from "./domain";
 import { buildStatusLabel, formatBytes } from "./domain";
+import { translate, type Lang } from "./i18n";
+import { normalizeName, type PromptConfig } from "./prompt";
 
 export function LayerSection({
   eyebrow,
@@ -70,13 +72,15 @@ export function FileList({
   files,
   selected,
   onSelect,
+  lang = "zh-CN",
 }: {
   files: ResourceFile[];
   selected: string | null;
   onSelect: (name: string) => void;
+  lang?: Lang;
 }) {
   if (files.length === 0) {
-    return <p className="muted">该配置没有可浏览的文件。</p>;
+    return <p className="muted">{translate(lang, "file.empty")}</p>;
   }
 
   return (
@@ -96,26 +100,82 @@ export function FileList({
   );
 }
 
+/** 应用内命名弹窗：替代 Tauri WKWebView 不支持的 window.prompt。 */
+export function PromptModal({
+  config,
+  lang,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  config: PromptConfig;
+  lang: Lang;
+  busy: boolean;
+  onConfirm: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const [raw, setRaw] = useState(config.defaultValue ?? "");
+  const { value, issue } = normalizeName(raw);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+
+  const submit = () => { if (!issue && !busy) onConfirm(value); };
+  const cancel = () => { if (!busy) onCancel(); };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) cancel(); }}>
+      <section className="modal prompt-modal" role="dialog" aria-modal="true" aria-label={config.title}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } }}>
+        <div className="panel-heading">
+          <div><p className="eyebrow">DECK</p><h2>{config.title}</h2></div>
+          <button className="small" onClick={cancel}>{translate(lang, "close")}</button>
+        </div>
+        {config.description && <p className="muted">{config.description}</p>}
+        <label>{config.label ?? translate(lang, "prompt.nameLabel")}
+          <input ref={inputRef} value={raw} placeholder={config.placeholder}
+            onChange={(event) => setRaw(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") { event.preventDefault(); submit(); }
+              if (event.key === "Escape") { event.preventDefault(); cancel(); }
+            }} />
+        </label>
+        {issue && <p className="warn-text">{translate(lang, `prompt.${issue}`)}</p>}
+        <div className="prompt-actions">
+          <button className="secondary" onClick={cancel}>{translate(lang, "cancel")}</button>
+          <button className="primary" disabled={busy || Boolean(issue)} onClick={submit}>
+            {config.confirmLabel ?? translate(lang, "confirm")}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function FileEditor({
   value,
   dirty,
   readOnly,
   onChange,
   onSave,
+  lang = "zh-CN",
 }: {
   value: string;
   dirty: boolean;
   readOnly: boolean;
   onChange: (value: string) => void;
   onSave: () => void;
+  lang?: Lang;
 }) {
   return (
     <div className="file-editor">
       <div className="file-editor-bar">
-        <span>{readOnly ? "只读快照" : dirty ? "未保存" : "已保存"}</span>
+        <span>{translate(lang, readOnly ? "file.readonly" : dirty ? "file.unsaved" : "file.saved")}</span>
         {!readOnly && (
           <button className="primary small" disabled={!dirty} onClick={onSave}>
-            保存
+            {translate(lang, "save")}
           </button>
         )}
       </div>

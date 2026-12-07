@@ -5,6 +5,8 @@ import TerminalPanel from "./TerminalPanel";
 import ContainerListView from "./ContainerListView";
 import SettingsView from "./SettingsView";
 import ProjectListView from "./ProjectListView";
+import { PromptModal } from "./components";
+import type { PromptConfig } from "./prompt";
 import { translate, type Lang } from "./i18n";
 import { parseRepoSlug } from "./repoUrl";
 import {
@@ -72,6 +74,9 @@ export default function App() {
   const [sshAliases, setSshAliases] = useState<{ alias: string; hostname: string }[]>([]);
   const [selectedAlias, setSelectedAlias] = useState<string>("");
   const [newRepoPath, setNewRepoPath] = useState("");
+  const [prompt, setPrompt] = useState<{ config: PromptConfig; resolve: (value: string | null) => void } | null>(null);
+  const askName = useCallback((config: PromptConfig) =>
+    new Promise<string | null>((resolve) => setPrompt({ config, resolve })), []);
   const operationRef = useRef<string | null>(null);
   const terminalWriters = useRef(new Map<string, (command: string) => void>());
   // Mirrors the latest loaded/saved preferences so an async save cannot re-write
@@ -144,7 +149,7 @@ export default function App() {
 
   const callJson = async (args: string[]): Promise<string> => {
     const current = deckRef.current;
-    if (!current) throw new Error("未找到 Deck CLI");
+    if (!current) throw new Error(t("error.noCli"));
     return invoke<string>("run_deck_json", {
       cliPath: current.path, args, cwd: project?.root ?? current.path.replace(/[^\\/]+$/, ""),
     });
@@ -170,7 +175,7 @@ export default function App() {
       setRepos(items);
       if (items.length && !items.some((item) => item.id === activeRepoId)) setActiveRepoId(items[0].id);
       setError(null);
-    } catch (e) { setError(`读取仓库失败: ${String(e)}`); }
+    } catch (e) { setError(`${t("error.repoList")}: ${String(e)}`); }
   };
 
   useEffect(() => { if (deck) void loadRepos(); }, [deck]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -179,7 +184,7 @@ export default function App() {
     if (!activeRepoId) { setRepoTemplates([]); return; }
     void callJson(buildRepoTemplatesArgs(activeRepoId))
       .then((text) => setRepoTemplates(parseRepoTemplates(text)))
-      .catch((e) => setError(`读取模板失败: ${String(e)}`));
+      .catch((e) => setError(`${t("error.repoTemplates")}: ${String(e)}`));
   }, [activeRepoId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadProjectData = useCallback(async (snapshot: Snapshot) => {
@@ -187,10 +192,10 @@ export default function App() {
     const root = snapshot.root;
     void callJson(buildDriftArgs(root))
       .then((text) => setDrift(parseDrift(text)))
-      .catch((e) => setError(`漂移检测失败: ${String(e)}`));
+      .catch((e) => setError(`${t("error.drift")}: ${String(e)}`));
     void callJson(buildCustomLineageArgs(root))
       .then((text) => setLineage(parseLineage(text)))
-      .catch((e) => setError(`读取血缘失败: ${String(e)}`));
+      .catch((e) => setError(`${t("error.lineage")}: ${String(e)}`));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -216,9 +221,9 @@ export default function App() {
       const info = await invoke<{ hasVcs: boolean; vcsRoot: string | null; hasDeck: boolean }>("inspect_project_root", { path });
       if (!info.hasVcs) {
         const message = info.vcsRoot
-          ? `当前目录未检测到版本控制，但上级 ${info.vcsRoot} 是版本控制根目录。仍将当前目录当作项目根目录吗？`
-          : "Deck 只应在项目根目录打开（通常含 .git）。当前目录未检测到版本控制，确定这是项目根目录吗？";
-        if (!await confirm(message, { kind: "warning", okLabel: "确定", cancelLabel: "取消" })) return;
+          ? t("confirm.subdirVcs", { root: info.vcsRoot })
+          : t("confirm.noVcs");
+        if (!await confirm(message, { kind: "warning", okLabel: t("confirm"), cancelLabel: t("cancel") })) return;
       }
       setError(null);
       setInspect(null);
@@ -243,8 +248,8 @@ export default function App() {
       }
 
       const ok = await confirm(
-        "当前目录尚无 .deck 配置。Deck 将从官方模板仓库自动拉取模板并引导初始化（等价于 deck start）。完成后点“刷新”。现在继续吗？",
-        { kind: "info", okLabel: "确定", cancelLabel: "取消" },
+        t("confirm.initDeck"),
+        { kind: "info", okLabel: t("confirm"), cancelLabel: t("cancel") },
       );
       if (!ok) return;
       await loadProjectData({
@@ -323,11 +328,11 @@ export default function App() {
     setBusy(true);
     try {
       const result = JSON.parse(await callJson(buildRepoAddArgs(repository, branch, path)));
-      if (!result.success) { setError(`添加仓库失败: ${(result.logs ?? []).join(" ")}`); return; }
+      if (!result.success) { setError(`${t("error.repoAdd")}: ${(result.logs ?? []).join(" ")}`); return; }
       setNotice(t("notice.addRepoDone"));
       await loadRepos();
       if (result.repository?.id) setActiveRepoId(result.repository.id);
-    } catch (e) { setError(`添加仓库失败: ${String(e)}`); }
+    } catch (e) { setError(`${t("error.repoAdd")}: ${String(e)}`); }
     finally { setBusy(false); }
   };
 
@@ -349,7 +354,7 @@ export default function App() {
       } else return;
       setFile({ name, content, editable });
       setFileDirty(false);
-    } catch (e) { setError(`读取文件失败: ${String(e)}`); }
+    } catch (e) { setError(`${t("error.fileRead")}: ${String(e)}`); }
   };
 
   const saveFile = async () => {
@@ -373,23 +378,37 @@ export default function App() {
 
   const adoptProject = async () => {
     if (!project) { setNotice(t("notice.noProject")); return; }
-    const name = window.prompt(t("canvas.addProjectDesc"), project.root.split(/[\\/]/).filter(Boolean).at(-1) ?? "adopted");
-    if (!name?.trim()) return;
-    void run(buildTemplatesAdoptArgs(name.trim(), project.root))
+    const name = await askName({
+      title: t("canvas.addProjectTitle"),
+      description: t("canvas.addProjectDesc"),
+      defaultValue: project.root.split(/[\\/]/).filter(Boolean).at(-1) ?? "adopted",
+      confirmLabel: t("canvas.adoptStart"),
+    });
+    if (!name) return;
+    void run(buildTemplatesAdoptArgs(name, project.root))
       .then(() => { setNotice(t("canvas.adoptDone")); void refresh(); });
   };
 
-  const importRoot = () => {
-    const name = window.prompt(t("image.importRootHint"), "imported-app");
-    if (name?.trim()) void run(buildImagesImportArgs(name.trim(), buildEngine === "auto" ? "auto" : buildEngine));
+  const importRoot = async () => {
+    const name = await askName({
+      title: t("image.importRoot"),
+      description: t("image.importRootHint"),
+      defaultValue: "imported-app",
+    });
+    if (!name) return;
+    void run(buildImagesImportArgs(name, buildEngine === "auto" ? "auto" : buildEngine));
   };
 
   /** 把发现到的外部目录容器配置纳入当前项目为 Custom（记录来源，持续跟踪差异）。 */
-  const adoptExternalConfig = (directory: string, suggestedName: string) => {
-    const name = window.prompt(t("projects.adoptHint"), suggestedName);
-    if (!name?.trim()) return;
-    void run(buildCustomImportArgs(name.trim(), directory))
-      .then(() => { setNotice(t("projects.adopted").replace("{name}", name.trim())); void refresh(); });
+  const adoptExternalConfig = async (directory: string, suggestedName: string) => {
+    const name = await askName({
+      title: t("projects.adopt"),
+      description: t("projects.adoptHint"),
+      defaultValue: suggestedName,
+    });
+    if (!name) return;
+    void run(buildCustomImportArgs(name, directory))
+      .then(() => { setNotice(t("projects.adopted").replace("{name}", name)); void refresh(); });
   };
 
   const snapshotOnly = (customName: string) => {
@@ -414,9 +433,9 @@ export default function App() {
     void callJson(buildRepoCommitArgs(id, template, message, push))
       .then((text) => {
         const result = JSON.parse(text);
-        setNotice((result.logs ?? []).join(" ") || (result.success ? "提交完成。" : "提交失败。"));
+        setNotice((result.logs ?? []).join(" ") || t(result.success ? "notice.templateCommitDone" : "notice.templateCommitFailed"));
       })
-      .catch((e) => setError(`提交失败: ${String(e)}`));
+      .catch((e) => setError(`${t("error.commit")}: ${String(e)}`));
   };
 
   const pullRepo = (id: string) => { void run(buildRepoPullArgs(id)); };
@@ -446,7 +465,7 @@ export default function App() {
   };
 
   const deleteCustom = async (name: string) => {
-    if (!await confirm(`删除自定义配置 ${name}？此操作不可撤销。`, { kind: "warning", okLabel: "确定", cancelLabel: "取消" })) return;
+    if (!await confirm(t("confirm.deleteCustom", { name }), { kind: "warning", okLabel: t("confirm"), cancelLabel: t("cancel") })) return;
     await run(buildCustomCleanArgs(name));
     setInspect(null);
     setFile(null);
@@ -456,7 +475,7 @@ export default function App() {
   const shell = (name: string) => addTerminal(name, `deck shell ${name} --engine ${engine}\r`);
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs.at(-1);
-  const t = (key: string) => translate(lang, key);
+  const t = (key: string, vars?: Record<string, string>) => translate(lang, key, vars);
 
   const inputSlug = parseRepoSlug(newRepoUrl);
   const matchedAliases = inputSlug
@@ -569,12 +588,19 @@ export default function App() {
             onRefreshRepos={() => void loadRepos()}
             onUseTemplate={(template) => {
               if (!project) { setNotice(t("containers.noContext")); return; }
-              const name = window.prompt(t("canvas.derivePrompt"), template);
-              if (name?.trim()) void run(buildTemplateUseArgs(name.trim(), template));
+              void askName({
+                title: t("canvas.plusTemplate"),
+                description: t("canvas.derivePrompt"),
+                defaultValue: template,
+              }).then((name) => { if (name) void run(buildTemplateUseArgs(name, template)); });
             }}
             onCustomInit={() => {
-              const name = window.prompt(t("canvas.initPrompt"), "my-service");
-              if (name?.trim()) void run(buildCustomInitArgs(name.trim()));
+              if (!project) { setNotice(t("notice.noProject")); return; }
+              void askName({
+                title: t("canvas.emptyCustom"),
+                description: t("canvas.initPrompt"),
+                defaultValue: "my-service",
+              }).then((name) => { if (name) void run(buildCustomInitArgs(name)); });
             }}
             onBuild={build}
             onStart={start}
@@ -682,6 +708,14 @@ export default function App() {
               </button>
             </section>
           </div>
+        )}
+
+        {prompt && (
+          <PromptModal
+            config={prompt.config} lang={lang} busy={busy}
+            onConfirm={(value) => { const resolve = prompt.resolve; setPrompt(null); resolve(value); }}
+            onCancel={() => { const resolve = prompt.resolve; setPrompt(null); resolve(null); }}
+          />
         )}
 
         {inspect && view === "canvas" && (
