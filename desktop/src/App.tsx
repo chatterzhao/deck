@@ -545,6 +545,7 @@ export default function App() {
             onClick={() => setView("containers")}>{t("nav.containers")}</button>
           <button className={`nav-item ${view === "projects" ? "active" : ""}`}
             onClick={() => setView("projects")}>{t("nav.projects")}</button>
+          <button className="nav-item" onClick={() => void chooseProject()}>{t("openProject")}</button>
           <button className="nav-item" onClick={() => setTerminalOpen(true)}>{t("nav.terminal")}</button>
           <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>{t("nav.diagnose")}</button>
           <button className="nav-item" onClick={() => void refresh()} disabled={!project}>{t("refresh")}</button>
@@ -584,6 +585,7 @@ export default function App() {
             }}
             onAddRepo={() => setShowAddRepo(true)}
             onAddProject={() => void adoptProject()}
+            onOpenProject={() => void chooseProject()}
             canSwitchRepo={canSwitchActiveRepo(project)}
             onRefreshRepos={() => void loadRepos()}
             onUseTemplate={(template) => {
@@ -628,6 +630,7 @@ export default function App() {
             onOpenProject={(path) => void loadProject(path)}
             onOpenConfig={(path, custom) => openCanvasNode(`custom:${custom}`, path)}
             onAdopt={adoptExternalConfig}
+            onOpenProjectDialog={() => void chooseProject()}
           />
         )}
 

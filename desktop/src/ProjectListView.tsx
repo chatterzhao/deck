@@ -12,6 +12,7 @@ type Props = {
   onOpenProject: (path: string) => void;
   onOpenConfig: (path: string, customName: string) => void;
   onAdopt: (directory: string, name: string) => void;
+  onOpenProjectDialog: () => void;
 };
 
 type ProjectEntry = { path: string; name: string; snapshot: Snapshot | null; error?: string };
@@ -21,7 +22,7 @@ type DiscoveredConfig = {
 
 /** 项目资产视图：浏览各项目 .deck，发现并纳入已有容器配置。 */
 export default function ProjectListView(props: Props) {
-  const { paths, activePath, lang, busy, onOpenProject, onOpenConfig, onAdopt } = props;
+  const { paths, activePath, lang, busy, onOpenProject, onOpenConfig, onAdopt, onOpenProjectDialog } = props;
   const t = (key: string) => translate(lang, key);
   const [entries, setEntries] = useState<ProjectEntry[]>([]);
   const [discovered, setDiscovered] = useState<DiscoveredConfig[]>([]);
@@ -72,9 +73,12 @@ export default function ProjectListView(props: Props) {
           <h1>{t("projects.title")}</h1>
           <p className="muted">{t("projects.subtitle")}</p>
         </div>
-        <button className="secondary" disabled={discovering} onClick={() => void pickDirectory()}>
-          {t("projects.discover")}
-        </button>
+        <div className="canvas-actions">
+          <button className="primary small" onClick={onOpenProjectDialog}>{t("openProject")}</button>
+          <button className="secondary" disabled={discovering} onClick={() => void pickDirectory()}>
+            {t("projects.discover")}
+          </button>
+        </div>
       </div>
 
       {discovered.length > 0 && (

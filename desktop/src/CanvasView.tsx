@@ -50,6 +50,7 @@ type CanvasProps = {
   onSelectRepo: (id: string) => void;
   onAddRepo: () => void;
   onAddProject: () => void;
+  onOpenProject: () => void;
   canSwitchRepo: boolean;
   onRefreshRepos: () => void;
   onUseTemplate: (template: string) => void;
@@ -145,7 +146,7 @@ function savePosition(projectRoot: string | null, id: string, position: { x: num
 export default function CanvasView(props: CanvasProps) {
   const {
     repos, activeRepo, templates, snapshot, projectRoot, lineage, drift, busy, lang,
-    onSelectRepo, onAddRepo, onAddProject, canSwitchRepo, onRefreshRepos, onUseTemplate, onCustomInit,
+    onSelectRepo, onAddRepo, onAddProject, onOpenProject, canSwitchRepo, onRefreshRepos, onUseTemplate, onCustomInit,
     onBuild, onStart, onStop, onDeleteContainer, onInspect, focusNode, engines, onBuildWithEngine,
   } = props;
   // 稳定引用：nodes 的 useMemo 依赖 t，若每次渲染都换函数会导致节点数组重建，
@@ -349,6 +350,7 @@ export default function CanvasView(props: CanvasProps) {
           <p className="muted">{t("canvas.subtitle")}</p>
         </div>
         <div className="canvas-actions">
+          <button className={snapshot ? "small" : "small primary"} onClick={onOpenProject}>{t("openProject")}</button>
           <button className="small" disabled={busy} onClick={onRefreshRepos}>{t("canvas.refreshRepos")}</button>
           <button className="small" onClick={onAddRepo}>＋ {t("addRepo")}</button>
           <button className="small" onClick={onAddProject}>{t("canvas.addProject")}</button>
