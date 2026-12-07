@@ -10,6 +10,7 @@ import type { LineageReport, CustomLineage } from "./lineage";
 import { lineageBadge } from "./lineage";
 import type { InspectTarget } from "./NodeInspector";
 import { translate, type Lang } from "./i18n";
+import { readViewport, saveViewport } from "./viewport";
 
 type NodeKind = "repo" | "template" | "custom" | "image" | "container";
 
@@ -310,6 +311,8 @@ export default function CanvasView(props: CanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const userNavigatedRef = useRef(false);
+  // 视口恢复尚未完成时禁止 onMoveEnd 写回，否则初始化期间的临时 fitView 会覆盖已保存视口。
+  const viewportReadyRef = useRef(false);
 
   // 领域数据派生出的 nodes 已带 localStorage 中的持久化位置，是位置的权威来源。
   // 拖动中跳过同步：onNodesChange 正在实时更新 rfNodes，此时回灌会把位置打回起点。
@@ -341,6 +344,7 @@ export default function CanvasView(props: CanvasProps) {
     observer.observe(stage);
     return () => { observer.disconnect(); window.clearTimeout(timer); };
   }, []);
+
   return (
     <div className="canvas-view">
       <div className="canvas-toolbar">
@@ -364,6 +368,7 @@ export default function CanvasView(props: CanvasProps) {
       </div>
       <div className="canvas-stage" ref={stageRef}>
         <ReactFlow
+          key={projectRoot ?? "none"}
           nodes={rfNodes} edges={edges} nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           onNodeDragStart={() => { draggingRef.current = true; userNavigatedRef.current = true; }}
@@ -371,13 +376,21 @@ export default function CanvasView(props: CanvasProps) {
             draggingRef.current = false;
             savePosition(projectRoot, node.id, node.position);
           }}
-          onMoveEnd={(event) => { if (event) userNavigatedRef.current = true; }}
+          onMoveEnd={(_, viewport) => {
+            userNavigatedRef.current = true;
+            if (viewportReadyRef.current) saveViewport(projectRoot, viewport, window.localStorage);
+          }}
           onInit={(instance) => {
             flowRef.current = instance;
-            // 挂载时不立刻 fitView：此时终端抽屉/布局可能仍在变化，容器尺寸不稳定，
-            // ReactFlow 会以错误尺寸算出 transform，把节点移出视口。
+            // 每个项目只在自己的实例里恢复一次；初始化期间屏蔽自动 fitView，
+            // 否则容器尺寸变化触发的 fitView 会把已保存视口覆盖掉。
+            userNavigatedRef.current = true;
+            const rootAtInit = projectRoot;
+            const saved = readViewport(rootAtInit, window.localStorage);
             requestAnimationFrame(() => requestAnimationFrame(() => {
-              if (!userNavigatedRef.current) instance.fitView({ padding: 0.15, maxZoom: 1 });
+              if (saved) instance.setViewport(saved);
+              else instance.fitView({ padding: 0.15, maxZoom: 1 });
+              viewportReadyRef.current = true;
             }));
           }}
           minZoom={0.2} maxZoom={2} proOptions={{ hideAttribution: true }}

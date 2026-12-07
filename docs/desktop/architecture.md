@@ -77,7 +77,7 @@ Windows 需 WebView2 Runtime 与 MSVC Build Tools；macOS/Linux 用系统 WebVie
 
 ## 8. 已知限制
 
-- 画布节点位置跨会话保留；缩放/平移视口不持久化，重启后回到 fitView 默认视口。
+- 画布节点位置与缩放/平移视口都按 `deck:layout:<projectRoot>` / `deck:viewport:<projectRoot>` 跨会话保留；首次打开或清除记录时回到 fitView 默认视口。
 - 仓库节点绑定单个仓库；「设为当前」仅在项目没有 Custom / Images 时可用。一旦已派生下级节点，切换当前仓库会让血缘指向错误来源，因此被锁定；新增仓库统一走「＋ 添加仓库」。
 - 容器列表不采集端口 / CPU / 内存，实时状态以 `deck ps` 为准。
 - `.deck-metadata` 已统一为带 `format` / `schemaVersion` 标识的规范 JSON；旧的无标识 JSON 与 KEY=VALUE 仅只读兼容，可用 `deck images migrate` 升级。未运行迁移的旧快照仍会在桌面端按历史格式解析。
