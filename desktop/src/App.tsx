@@ -126,6 +126,31 @@ export default function App() {
     try { localStorage.setItem("deck:terminalOpen", String(terminalOpen)); } catch { /* 隐私模式降级 */ }
   }, [terminalOpen]);
 
+  // 键盘快捷键：Esc 由内到外关闭弹层；⌘/Ctrl+1..4 切视图；⌘/Ctrl+` 开关终端。
+  // 输入框内不拦截数字键，避免影响命名与提交信息编辑。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (prompt) { const resolve = prompt.resolve; setPrompt(null); resolve(null); return; }
+        if (deleteTarget) { setDeleteTarget(null); return; }
+        if (showAddRepo) { setShowAddRepo(false); return; }
+        if (inspect) { setInspect(null); setFile(null); return; }
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (["1", "2", "3", "4"].includes(event.key)) {
+        event.preventDefault();
+        setView((["canvas", "containers", "projects", "settings"] as const)[Number(event.key) - 1]);
+        return;
+      }
+      if (event.key === "`") { event.preventDefault(); setTerminalOpen((open) => !open); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [prompt, deleteTarget, showAddRepo, inspect]);
+
   const saveSettings = async (patch: Partial<Settings> = {}) => {
     const settings: Settings = {
       engine: patch.engine ?? settingsRef.current.engine ?? engine,
@@ -544,20 +569,20 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">D</span><div><strong>Deck</strong><small>Desktop</small></div></div>
         <nav>
-          <button className={`nav-item ${view === "canvas" ? "active" : ""}`}
+          <button className={`nav-item ${view === "canvas" ? "active" : ""}`} title="⌘/Ctrl + 1"
             onClick={() => { setView("canvas"); setInspect(null); setFile(null); }}>{t("nav.canvas")}</button>
-          <button className={`nav-item ${view === "containers" ? "active" : ""}`}
+          <button className={`nav-item ${view === "containers" ? "active" : ""}`} title="⌘/Ctrl + 2"
             onClick={() => setView("containers")}>{t("nav.containers")}</button>
-          <button className={`nav-item ${view === "projects" ? "active" : ""}`}
+          <button className={`nav-item ${view === "projects" ? "active" : ""}`} title="⌘/Ctrl + 3"
             onClick={() => setView("projects")}>{t("nav.projects")}</button>
           <button className="nav-item" onClick={() => void chooseProject()}>{t("openProject")}</button>
-          <button className="nav-item" onClick={() => setTerminalOpen(true)}>{t("nav.terminal")}</button>
+          <button className="nav-item" title="⌘/Ctrl + `" onClick={() => setTerminalOpen(true)}>{t("nav.terminal")}</button>
           <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>{t("nav.diagnose")}</button>
           <button className="nav-item" onClick={() => void refresh()} disabled={!project}>{t("refresh")}</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-foot">{deck ? <span className="status-dot" /> : <span className="status-dot bad" />}{deck?.version ?? "Deck CLI"}</div>
-          <button className={`nav-item ${view === "settings" ? "active" : ""}`}
+          <button className={`nav-item ${view === "settings" ? "active" : ""}`} title="⌘/Ctrl + 4"
             onClick={() => setView("settings")}>⚙ {t("nav.settings")}</button>
         </div>
       </aside>
