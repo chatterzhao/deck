@@ -10,6 +10,7 @@ namespace Deck.Services.Tests;
 /// images import 场景：把项目根目录已有的 Dockerfile/compose/.env 导入为 images 快照。
 /// 验证的是命令所依赖的服务链路：目录创建 + 文件落盘 + JSON 元数据。
 /// </summary>
+[Collection("DirectoryManagementWorkingDirectory")]
 public class ImagesImportTests : IDisposable
 {
     private readonly DirectoryManagementService _service;

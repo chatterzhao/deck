@@ -10,6 +10,7 @@ namespace Deck.Services.Tests;
 /// 接管流程的底层链路：根目录配置 → Custom（独立血缘）→ 可作为 template 发布。
 /// 验证 custom import 与 templates publish 共享的文件与血缘约定。
 /// </summary>
+[Collection("DirectoryManagementWorkingDirectory")]
 public class CustomImportPublishTests : IDisposable
 {
     private readonly CustomLineageService _lineage;
