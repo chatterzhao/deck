@@ -3,8 +3,20 @@ import {
   buildStartArgs, buildLifecycleArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoCommitArgs, buildRepoReadArgs,
   buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs, buildCustomLineageArgs,
-  buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildCustomSyncArgs,
+  buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildCustomSyncArgs, parseSyncResult,
 } from "./commands";
+
+describe("parseSyncResult", () => {
+  it("extracts the backup path from CLI JSON", () => {
+    expect(parseSyncResult('{"success":true,"strategy":"from-origin","backup":"/p/.deck/custom/x/.backup-20260101-1200"}'))
+      .toEqual({ success: true, strategy: "from-origin", backup: "/p/.deck/custom/x/.backup-20260101-1200" });
+  });
+
+  it("returns null for non-JSON or malformed output", () => {
+    expect(parseSyncResult("done")).toBeNull();
+    expect(parseSyncResult("{}")).toBeNull();
+  });
+});
 
 describe("custom sync args", () => {
   it("builds explicit drift-resolution strategies", () => {

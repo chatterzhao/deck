@@ -1,5 +1,20 @@
 export type DesktopResourceKind = "image" | "custom" | "template";
 
+/** custom sync --json 的结构化输出：含写入前自动备份的路径。 */
+export function parseSyncResult(text: string): { success: boolean; strategy: string; backup: string } | null {
+  try {
+    const value = JSON.parse(text);
+    if (!value || typeof value !== "object" || typeof value.success !== "boolean") return null;
+    return {
+      success: value.success,
+      strategy: typeof value.strategy === "string" ? value.strategy : "",
+      backup: typeof value.backup === "string" ? value.backup : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function buildStartArgs(kind: DesktopResourceKind, name: string, engine: string): string[] {
   const targetType = kind === "image" ? "image" : kind === "custom" ? "config" : "template";
   const workflow = kind === "template" ? ["--workflow", "editable"] : [];

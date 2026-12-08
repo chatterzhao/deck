@@ -15,7 +15,7 @@ import {
   buildRepoListArgs, buildRepoAddArgs, buildRepoTemplatesArgs, buildRepoReadArgs,
   buildRepoCommitArgs, buildRepoPullArgs, buildCustomInitArgs, buildDriftArgs, buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildImagesImportArgs,
   buildTemplateUseArgs, buildCustomLineageArgs, buildTemplatesUpdateArgs, buildTemplatesAdoptArgs,
-  buildCustomImportArgs, buildCustomSyncArgs,
+  buildCustomImportArgs, buildCustomSyncArgs, parseSyncResult,
 } from "./commands";
 import { OFFICIAL_TEMPLATE_REPOSITORY, canSwitchActiveRepo, type Snapshot } from "./domain";
 import CanvasView from "./CanvasView";
@@ -478,7 +478,12 @@ export default function App() {
 
   const syncCustom = (name: string, strategy: "from-origin" | "to-origin" | "keep-local") => {
     void callJson(buildCustomSyncArgs(name, strategy))
-      .then(() => { setNotice(t("notice.synced")); void refresh(); })
+      .then((text) => {
+        // CLI --json 返回 { success, strategy, backup }；展示备份路径，便于回退。
+        const backup = parseSyncResult(text)?.backup ?? "";
+        setNotice(backup ? t("notice.synced", { path: backup }) : t("notice.synced", { path: "—" }));
+        void refresh();
+      })
       .catch((e) => setError(`${t("error.sync")}: ${String(e)}`));
   };
 
