@@ -144,6 +144,7 @@ export default function App() {
       const typing = Boolean(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable));
       if (!(event.metaKey || event.ctrlKey)) return;
       if (event.key.toLowerCase() === "k") { event.preventDefault(); setPaletteOpen((open) => !open); return; }
+      if (event.key.toLowerCase() === "o") { event.preventDefault(); setPaletteOpen(false); void chooseProject(); return; }
       if (typing) return;
       if (["1", "2", "3", "4"].includes(event.key)) {
         event.preventDefault();
@@ -587,7 +588,7 @@ export default function App() {
   };
 
   const paletteActions: PaletteAction[] = [
-    { id: "open", label: t("openProject"), run: () => void chooseProject() },
+    { id: "open", label: t("openProject"), hint: "⌘/Ctrl + O", run: () => void chooseProject() },
     { id: "canvas", label: t("nav.canvas"), hint: "⌘/Ctrl + 1", run: () => { setView("canvas"); setInspect(null); setFile(null); } },
     { id: "containers", label: t("nav.containers"), hint: "⌘/Ctrl + 2", run: () => setView("containers") },
     { id: "projects", label: t("nav.projects"), hint: "⌘/Ctrl + 3", run: () => setView("projects") },
@@ -630,7 +631,7 @@ export default function App() {
             onClick={() => setView("containers")}>{t("nav.containers")}</button>
           <button className={`nav-item ${view === "projects" ? "active" : ""}`} title="⌘/Ctrl + 3"
             onClick={() => setView("projects")}>{t("nav.projects")}</button>
-          <button className="nav-item" onClick={() => void chooseProject()}>{t("openProject")}</button>
+          <button className="nav-item" title="⌘/Ctrl + O" onClick={() => void chooseProject()}>{t("openProject")}</button>
           <button className="nav-item" title="⌘/Ctrl + `" onClick={() => setTerminalOpen(true)}>{t("nav.terminal")}</button>
           <button className="nav-item" onClick={() => void run(["doctor", "--engine", engine])}>{t("nav.diagnose")}</button>
           <button className="nav-item" onClick={() => void refresh()} disabled={!project}>{t("refresh")}</button>
