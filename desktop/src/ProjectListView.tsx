@@ -11,7 +11,7 @@ type Props = {
   busy: boolean;
   onOpenProject: (path: string) => void;
   onOpenConfig: (path: string, customName: string) => void;
-  onAdopt: (directory: string, name: string) => void;
+  onAdopt: (directory: string, name: string) => Promise<boolean>;
   onOpenProjectDialog: () => void;
 };
 
@@ -59,8 +59,9 @@ export default function ProjectListView(props: Props) {
     if (typeof selected === "string") await runDiscover(selected);
   };
 
-  const adopt = (group: DiscoveredConfig) => {
-    onAdopt(group.directory, group.suggestedName);
+  const adopt = async (group: DiscoveredConfig) => {
+    // 只有用户确认命名并真正发起纳入后才移除条目；取消时保留，避免被迫重新扫描。
+    if (!await onAdopt(group.directory, group.suggestedName)) return;
     setAdoptedDirs((current) => [...current, group.directory]);
     setDiscovered((current) => current.filter((g) => g.directory !== group.directory));
   };
@@ -100,7 +101,7 @@ export default function ProjectListView(props: Props) {
                   <p className="muted" title={group.directory}>{group.directory}</p>
                   <p className="hint">{group.files.join(" · ")}</p>
                 </div>
-                <button className="small primary" disabled={busy} onClick={() => adopt(group)}>
+                <button className="small primary" disabled={busy} onClick={() => void adopt(group)}>
                   {t("projects.adopt")}
                 </button>
               </div>

@@ -435,15 +435,16 @@ export default function App() {
   };
 
   /** 把发现到的外部目录容器配置纳入当前项目为 Custom（记录来源，持续跟踪差异）。 */
-  const adoptExternalConfig = async (directory: string, suggestedName: string) => {
+  const adoptExternalConfig = async (directory: string, suggestedName: string): Promise<boolean> => {
     const name = await askName({
       title: t("projects.adopt"),
       description: t("projects.adoptHint"),
       defaultValue: suggestedName,
     });
-    if (!name) return;
+    if (!name) return false;
     void run(buildCustomImportArgs(name, directory))
       .then(() => { setNotice(t("projects.adopted").replace("{name}", name)); void refresh(); });
+    return true;
   };
 
   const snapshotOnly = (customName: string) => {
