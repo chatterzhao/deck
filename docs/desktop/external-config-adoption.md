@@ -23,7 +23,7 @@ CLI 已有三个"纳入"命令，但语义混乱、能力残缺：
 | `images import <name> --from <dir>` | 复制到 `.deck/images/<name>` 快照 | `.deck-metadata` | `templates drift` 只比 custom↔images | 无 |
 
 Desktop UI 现状：
-- `adoptProject()` 用 `templates adopt` 把当前项目根配置"接管为模板"（语义是纳入，但用户看到的是"添加项目"）
+- `adoptProject()` 用 `templates adopt` 把当前项目根配置"接管为模板"（设计时 UI 标签为"添加项目"、语义易混淆；2026-12-07 已改名为"接管当前项目配置"并加说明 tooltip）
 - `importRoot()` 用 `images import` 从根目录导入快照
 - `custom import` **未在 UI 暴露**
 - `ProjectListView` 只读展示 `settings.projects[]` 里手动登记的路径，不扫描、不发现、不显示跟踪状态

@@ -357,7 +357,7 @@ export default function CanvasView(props: CanvasProps) {
           <button className={snapshot ? "small" : "small primary"} onClick={onOpenProject}>{t("openProject")}</button>
           <button className="small" disabled={busy} onClick={onRefreshRepos}>{t("canvas.refreshRepos")}</button>
           <button className="small" onClick={onAddRepo}>＋ {t("addRepo")}</button>
-          <button className="small" onClick={onAddProject}>{t("canvas.addProject")}</button>
+          <button className="small" title={t("canvas.addProjectDesc")} onClick={onAddProject}>{t("canvas.addProject")}</button>
         </div>
       </div>
       <div className="canvas-legend">
