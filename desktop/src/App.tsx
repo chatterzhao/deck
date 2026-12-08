@@ -528,7 +528,7 @@ export default function App() {
   const gitPush = async () => {
     if (!project) return;
     try {
-      const output = await invoke<string>("git_push", { root: project.root });
+      await invoke("git_push", { root: project.root });
       setNotice(t("notice.pushed"));
     } catch (e) { setError(String(e)); }
   };
