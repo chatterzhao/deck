@@ -34,6 +34,25 @@ describe("lineage domain", () => {
     expect(lineageBadge(item({ upstreamChanged: true }), "en").text).toBe("Unchanged · upstream updated");
   });
 
+  it("parses external-origin drift fields", () => {
+    const report = parseLineage(JSON.stringify({
+      projectRoot: "/p",
+      customs: [{
+        ...item(), source: {
+          ...item().source, originKind: "external", originPath: "/other/app",
+          localBaselineHash: "base",
+        },
+        originAvailable: true, currentOriginHash: "new", originChanged: true,
+        originDrift: "origin-changed",
+      }],
+    }));
+    const custom = report.customs[0];
+    expect(custom.source?.originPath).toBe("/other/app");
+    expect(custom.source?.originKind).toBe("external");
+    expect(custom.originDrift).toBe("origin-changed");
+    expect(custom.originChanged).toBe(true);
+  });
+
   it("parses CLI lineage report", () => {
     const report = parseLineage(JSON.stringify({
       projectRoot: "/p", customs: [item()],

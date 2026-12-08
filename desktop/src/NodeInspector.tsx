@@ -47,6 +47,7 @@ type Props = {
   onGitPush: () => void;
   onCommitMessage: (value: string) => void;
   onRebuild: (name: string) => void;
+  onSync: (name: string, strategy: "from-origin" | "to-origin" | "keep-local") => void;
   onDeleteCustom: (name: string) => void;
 };
 
@@ -90,7 +91,7 @@ export default function NodeInspector(props: Props) {
             changes={props.changes} commitMessage={props.commitMessage}
             onCommitMessage={props.onCommitMessage}
             onGitRefresh={props.onGitRefresh} onGitCommit={props.onGitCommit}
-            onGitPush={props.onGitPush}
+            onGitPush={props.onGitPush} onSync={props.onSync}
           />
         )}
         {target.kind === "image" && (
@@ -158,7 +159,7 @@ function TemplateDetail({ template, busy, lang, deriveName, onDeriveName, onDeri
   );
 }
 
-function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onSnapshot, onImportRoot, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush }: {
+function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, file, fileDirty, onSelectFile, onFileChange, onSaveFile, onBuild, onSnapshot, onImportRoot, onDelete, changes, commitMessage, onCommitMessage, onGitRefresh, onGitCommit, onGitPush, onSync }: {
   custom: Resource; lineage: CustomLineage | null; busy: boolean; lang: Lang;
   engines: string[]; engine: string; onEngine: (value: string) => void;
   file: FileView | null; fileDirty: boolean;
@@ -167,13 +168,34 @@ function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, 
   changes: string[]; commitMessage: string; onCommitMessage: (v: string) => void;
   onGitRefresh: (name: string) => void; onGitCommit: (name: string, message: string) => void;
   onGitPush: () => void;
+  onSync: (name: string, strategy: "from-origin" | "to-origin" | "keep-local") => void;
 }) {
   const t = (key: string) => translate(lang, key);
   const badge = lineageBadge(lineage, lang);
+  const originDrift = lineage?.source?.originKind === "external" ? lineage.originDrift ?? null : null;
   return (
     <>
       <div className={`inspect-badge badge-${badge.kind}`}>{badge.text}</div>
       {lineage?.source?.template && <p className="hint">{t("detail.source")}: {lineage.source.template}</p>}
+      {originDrift && (
+        <>
+          <p className="detail-title">{t("detail.origin")}</p>
+          <p className="muted" title={lineage?.source?.originPath ?? undefined}>{lineage?.source?.originPath ?? "—"}</p>
+          <div className={`inspect-badge badge-${originDrift === "in-sync" ? "same" : "modified"}`}>
+            {t(`detail.originDrift.${originDrift}`)}
+          </div>
+          {originDrift !== "in-sync" && originDrift !== "unavailable" && (
+            <>
+              <p className="hint">{t("detail.syncHint")}</p>
+              <div className="inspect-row gap">
+                <button className="small" disabled={busy} onClick={() => onSync(custom.name, "from-origin")}>{t("detail.syncFromOrigin")}</button>
+                <button className="small" disabled={busy} onClick={() => onSync(custom.name, "to-origin")}>{t("detail.syncToOrigin")}</button>
+                <button className="small" disabled={busy} onClick={() => onSync(custom.name, "keep-local")}>{t("detail.syncKeepLocal")}</button>
+              </div>
+            </>
+          )}
+        </>
+      )}
       <p className="detail-title">{t("detail.configFiles")}</p>
       <FileList files={custom.files} selected={file?.name ?? null} onSelect={onSelectFile} lang={lang} />
       {file?.editable && (

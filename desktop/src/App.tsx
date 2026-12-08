@@ -476,6 +476,12 @@ export default function App() {
 
   const pullRepo = (id: string) => { void run(buildRepoPullArgs(id)); };
 
+  const syncCustom = (name: string, strategy: "from-origin" | "to-origin" | "keep-local") => {
+    void callJson(buildCustomSyncArgs(name, strategy))
+      .then(() => { setNotice(t("notice.synced")); void refresh(); })
+      .catch((e) => setError(`${t("error.sync")}: ${String(e)}`));
+  };
+
   const gitRefresh = async (name: string) => {
     if (!project) return;
     try { setChanges(await invoke<string[]>("git_custom_status", { root: project.root, name })); }
@@ -796,6 +802,7 @@ export default function App() {
             onGitRefresh={(name) => void gitRefresh(name)}
             onGitCommit={(name, message) => void gitCommit(name, message)}
             onGitPush={() => void gitPush()}
+            onSync={syncCustom}
             onCommitMessage={setCommitMessage}
             onSnapshot={snapshotOnly}
             onImportRoot={importRoot}

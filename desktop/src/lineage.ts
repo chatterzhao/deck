@@ -7,6 +7,9 @@ export type CustomSource = {
   repository: string;
   sourceHash: string;
   createdAt: string;
+  originPath?: string | null;
+  originKind?: string | null;
+  localBaselineHash?: string | null;
 };
 
 export type CustomLineage = {
@@ -19,6 +22,10 @@ export type CustomLineage = {
   currentTemplateHash?: string | null;
   upstreamChanged: boolean;
   label: string;
+  originAvailable?: boolean;
+  currentOriginHash?: string | null;
+  originChanged?: boolean;
+  originDrift?: string | null;
 };
 
 export type LineageReport = {

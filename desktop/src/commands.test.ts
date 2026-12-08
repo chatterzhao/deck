@@ -3,8 +3,16 @@ import {
   buildStartArgs, buildLifecycleArgs, buildCustomCleanArgs,
   buildRepoListArgs, buildRepoAddArgs, buildRepoCommitArgs, buildRepoReadArgs,
   buildCustomInitArgs, buildDriftArgs, buildTemplateUseArgs, buildCustomLineageArgs,
-  buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs,
+  buildRmArgs, buildImagesCleanArgs, buildImagesCreateArgs, buildCustomSyncArgs,
 } from "./commands";
+
+describe("custom sync args", () => {
+  it("builds explicit drift-resolution strategies", () => {
+    expect(buildCustomSyncArgs("demo", "from-origin")).toEqual(["custom", "sync", "demo", "--strategy", "from-origin", "--json"]);
+    expect(buildCustomSyncArgs("demo", "to-origin")).toContain("to-origin");
+    expect(buildCustomSyncArgs("demo", "keep-local")).toContain("keep-local");
+  });
+});
 
 describe("commands", () => {
   it("builds start args for each layer", () => {
