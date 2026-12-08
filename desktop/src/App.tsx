@@ -182,13 +182,26 @@ export default function App() {
     };
   }, [engine, cliPath, projectPaths, project?.root, lang, theme, autoDownload]);
 
-  const callJson = async (args: string[]): Promise<string> => {
+  const callJson = useCallback(async (args: string[]): Promise<string> => {
     const current = deckRef.current;
-    if (!current) throw new Error(t("error.noCli"));
+    if (!current) throw new Error(translate(lang, "error.noCli"));
     return invoke<string>("run_deck_json", {
       cliPath: current.path, args, cwd: project?.root ?? current.path.replace(/[^\\/]+$/, ""),
     });
-  };
+  }, [lang, project?.root]);
+
+  const getTracking = useCallback(async (path: string): Promise<{ total: number; drifted: number }> => {
+    try {
+      const report = parseLineage(await callJson(buildCustomLineageArgs(path)));
+      const external = report.customs.filter((item) => item.source?.originKind === "external");
+      return {
+        total: external.length,
+        drifted: external.filter((item) => Boolean(item.originDrift) && item.originDrift !== "in-sync").length,
+      };
+    } catch {
+      return { total: 0, drifted: 0 };
+    }
+  }, [callJson]);
 
   const loadRepos = async () => {
     try {
@@ -703,6 +716,7 @@ export default function App() {
             onOpenConfig={(path, custom) => openCanvasNode(`custom:${custom}`, path)}
             onAdopt={adoptExternalConfig}
             onOpenProjectDialog={() => void chooseProject()}
+            onTracking={getTracking}
           />
         )}
 

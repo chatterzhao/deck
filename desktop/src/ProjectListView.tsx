@@ -13,17 +13,19 @@ type Props = {
   onOpenConfig: (path: string, customName: string) => void;
   onAdopt: (directory: string, name: string) => Promise<boolean>;
   onOpenProjectDialog: () => void;
+  onTracking: (path: string) => Promise<{ total: number; drifted: number }>;
 };
 
-type ProjectEntry = { path: string; name: string; snapshot: Snapshot | null; error?: string };
+type Tracking = { total: number; drifted: number };
+type ProjectEntry = { path: string; name: string; snapshot: Snapshot | null; tracking: Tracking | null; error?: string };
 type DiscoveredConfig = {
   directory: string; files: string[]; completeness: string; suggestedName: string;
 };
 
 /** 项目资产视图：浏览各项目 .deck，发现并纳入已有容器配置。 */
 export default function ProjectListView(props: Props) {
-  const { paths, activePath, lang, busy, onOpenProject, onOpenConfig, onAdopt, onOpenProjectDialog } = props;
-  const t = (key: string) => translate(lang, key);
+  const { paths, activePath, lang, busy, onOpenProject, onOpenConfig, onAdopt, onOpenProjectDialog, onTracking } = props;
+  const t = (key: string, vars?: Record<string, string>) => translate(lang, key, vars);
   const [entries, setEntries] = useState<ProjectEntry[]>([]);
   const [discovered, setDiscovered] = useState<DiscoveredConfig[]>([]);
   const [discoverEmpty, setDiscoverEmpty] = useState(false);
@@ -33,15 +35,19 @@ export default function ProjectListView(props: Props) {
   useEffect(() => {
     let cancelled = false;
     void Promise.all(paths.map(async (path) => {
+      const name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
       try {
-        const snapshot = await invoke<Snapshot>("scan_project", { root: path });
-        return { path, name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, snapshot };
+        const [snapshot, tracking] = await Promise.all([
+          invoke<Snapshot>("scan_project", { root: path }),
+          onTracking(path),
+        ]);
+        return { path, name, snapshot, tracking };
       } catch (error) {
-        return { path, name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, snapshot: null, error: String(error) };
+        return { path, name, snapshot: null, tracking: null, error: String(error) };
       }
     })).then((result) => { if (!cancelled) setEntries(result); });
     return () => { cancelled = true; };
-  }, [paths]);
+  }, [paths, onTracking]);
 
   const runDiscover = useCallback(async (root: string) => {
     setDiscovering(true);
@@ -144,6 +150,11 @@ export default function ProjectListView(props: Props) {
                       <div><dt>{t("projects.path")}</dt><dd><code>{entry.path}/.deck</code></dd></div>
                       <div><dt>{t("projects.customCount")}</dt><dd>{customs.length}</dd></div>
                       <div><dt>{t("projects.imageCount")}</dt><dd>{images.length}</dd></div>
+                      <div><dt>{t("projects.tracking")}</dt><dd>
+                        {entry.tracking && entry.tracking.total > 0
+                          ? t("projects.trackingCounts", { total: String(entry.tracking.total), drifted: String(entry.tracking.drifted) })
+                          : t("projects.trackingNone")}
+                      </dd></div>
                     </dl>
                     {customs.length > 0 && (
                       <div className="project-configs">
