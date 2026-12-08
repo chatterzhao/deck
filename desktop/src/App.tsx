@@ -124,6 +124,12 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+  // 常规提示自动消失，避免长期占据顶部；错误横幅仍需手动关闭。
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 15000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   useEffect(() => {
     try { localStorage.setItem("deck:terminalOpen", String(terminalOpen)); } catch { /* 隐私模式降级 */ }
   }, [terminalOpen]);
