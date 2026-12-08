@@ -476,6 +476,14 @@ export default function App() {
 
   const pullRepo = (id: string) => { void run(buildRepoPullArgs(id)); };
 
+  const syncTemplates = () => {
+    if (!project) { setNotice(t("notice.noProject")); return; }
+    setNotice(t("sync.hint"));
+    void callJson(buildTemplatesUpdateArgs())
+      .then(() => refreshAfterSync(project.root))
+      .catch((e) => setNotice(`${t("sync.done")}（${String(e)}）`));
+  };
+
   const syncCustom = (name: string, strategy: "from-origin" | "to-origin" | "keep-local") => {
     void callJson(buildCustomSyncArgs(name, strategy))
       .then((text) => {
@@ -572,6 +580,7 @@ export default function App() {
     { id: "projects", label: t("nav.projects"), hint: "⌘/Ctrl + 3", run: () => setView("projects") },
     { id: "settings", label: t("nav.settings"), hint: "⌘/Ctrl + 4", run: () => setView("settings") },
     { id: "refresh", label: t("refresh"), run: () => void refresh() },
+    { id: "syncTemplates", label: t("settings.syncTemplates"), run: syncTemplates },
     { id: "doctor", label: t("nav.diagnose"), run: () => void run(["doctor", "--engine", engine]) },
     { id: "terminal", label: t("nav.terminal"), hint: "⌘/Ctrl + `", run: () => setTerminalOpen((open) => !open) },
     { id: "repo", label: t("addRepo"), run: () => setShowAddRepo(true) },
@@ -704,6 +713,7 @@ export default function App() {
             onLang={(value: Lang) => { setLang(value); setNotice(null); void saveSettings({ lang: value }); }}
             onTheme={(value: "dark" | "light") => { setTheme(value); void saveSettings({ theme: value }); }}
             onDetectCli={() => void loadDeck(cliPath)}
+            onSyncTemplates={syncTemplates}
             onAutoDownload={(value: boolean) => { setAutoDownload(value); void saveSettings({ autoDownload: value }); }}
           />
         )}

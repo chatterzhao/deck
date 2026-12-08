@@ -13,6 +13,7 @@ type Props = {
   onLang: (value: Lang) => void;
   onTheme: (value: Theme) => void;
   onDetectCli: () => void;
+  onSyncTemplates: () => void;
   onAutoDownload: (value: boolean) => void;
 };
 
@@ -20,7 +21,7 @@ type Props = {
 export default function SettingsView(props: Props) {
   const {
     lang, theme, version, cliPath, autoDownload,
-    onLang, onTheme, onDetectCli, onAutoDownload,
+    onLang, onTheme, onDetectCli, onSyncTemplates, onAutoDownload,
   } = props;
   const detectedChannel = detectChannel();
   const t = (key: string) => translate(lang, key);
@@ -67,6 +68,7 @@ export default function SettingsView(props: Props) {
             <input value={cliPath} readOnly title={cliPath} />
           </label>
           <button className="small" onClick={onDetectCli}>{t("settings.detect")}</button>
+          <button className="small" onClick={onSyncTemplates}>{t("settings.syncTemplates")}</button>
           <p className="muted">{t("settings.cliCoreHint")}</p>
         </section>
 
