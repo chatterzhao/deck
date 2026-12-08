@@ -38,22 +38,23 @@ CLI 发现顺序：同目录 `deck` → `DECK_CLI_PATH` → `PATH`；设置页�
 
 ## 4. 视图与数据流
 
-单一主视图，三个入口（侧栏 `desktop/src/App.tsx:415`）：
+单一主视图。侧栏入口：画布、容器列表、项目列表、打开项目、终端、诊断，设置置底；另有 ⌘/Ctrl+K 命令面板与 ⌘/Ctrl+1..4、⌘/Ctrl+` 快捷键（详见 README）：
 
 | 视图 | 内容 | 数据来源 |
 |---|---|---|
 | 画布 | 仓库→模板→Custom→images→容器节点，箭头即动作，可缩放拖拽 | `templates repo list/templates`、`scan_project`、`drift`、`custom lineage` |
 | 容器列表 | kiri 风格：项目分组、容器名 + images 名、状态筛选、行内操作 | `scan_project` |
-| 设置 | 语言、主题、引擎、CLI 路径、版本、更新检查 | 本地偏好 + GitHub Releases |
+| 项目列表 | 已登记项目卡片、外部来源发现/纳入、来源跟踪与漂移数量 | `scan_project`、`discover_configs`、`custom lineage` |
+| 设置 | 语言、主题、引擎、CLI 路径、版本、更新检查、手动同步模板 | 本地偏好 + GitHub Releases + CLI |
 
-点击节点打开右侧 `NodeInspector`，所有操作（编辑、git 提交、重建、容器生命周期）都在该面板完成，不再多视图切换。模板派生 Custom 时选项目目录并命名，**没有独立的"新建项目"入口**。
+点击节点打开右侧 `NodeInspector`，所有操作（编辑、git 提交、重建、容器生命周期、外部来源差异决策）都在该面板完成。项目通过「打开项目」选择本机目录，或在模板派生 Custom 时选目录隐式创建，**没有独立的"新建项目"入口**。
 
 ## 5. 状态与持久化
 
 - 项目快照：`scan_project` 只读生成，字段见 `desktop/src/domain.ts`。
 - 血缘与一致性：`custom lineage --json` 提供 `.deck-source.json` 与目录内容哈希结果（`desktop/src/lineage.ts`）。哈希排除 `.deck-metadata`、`.deck-source.json` 和 `.env` 的 `PROJECT_NAME` 行——改名是 Deck 的预期行为，不算"用户修改"。
 - 偏好：`~/.deck/desktop/settings.json`，含 `projects`、`activeProject`、`engine`、`cliPath`、`lang`、`theme`、`autoDownload`、`updateChannel`。
-- 布局：画布节点坐标按 `deck:layout:<projectRoot>` 存入 localStorage，`onNodeDragStop` 落盘、派生 nodes 时读回，刷新与重启后保留；项目间相互隔离。用户手动缩放/平移后，容器尺寸变化不再自动 `fitView` 覆盖视口。
+- 布局：画布节点坐标按 `deck:layout:<projectRoot>`、缩放/平移视口按 `deck:viewport:<projectRoot>`、终端开合按 `deck:terminalOpen` 存入 localStorage，刷新与重启后保留；项目间相互隔离。视口恢复走 `onInit` 单一路径并用就绪门控屏蔽初始化期间的 `onMoveEnd` 写回，避免临时 fitView 覆盖已保存视口。
 
 ## 6. 安全约束
 
