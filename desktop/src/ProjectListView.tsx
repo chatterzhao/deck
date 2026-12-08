@@ -26,6 +26,7 @@ export default function ProjectListView(props: Props) {
   const t = (key: string) => translate(lang, key);
   const [entries, setEntries] = useState<ProjectEntry[]>([]);
   const [discovered, setDiscovered] = useState<DiscoveredConfig[]>([]);
+  const [discoverEmpty, setDiscoverEmpty] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [adoptedDirs, setAdoptedDirs] = useState<string[]>([]);
 
@@ -46,9 +47,12 @@ export default function ProjectListView(props: Props) {
     setDiscovering(true);
     try {
       const groups = await invoke<DiscoveredConfig[]>("discover_configs", { root, deep: true });
-      setDiscovered(groups.filter((g) => !adoptedDirs.includes(g.directory)));
+      const visible = groups.filter((g) => !adoptedDirs.includes(g.directory));
+      setDiscovered(visible);
+      setDiscoverEmpty(visible.length === 0);
     } catch {
       setDiscovered([]);
+      setDiscoverEmpty(true);
     } finally {
       setDiscovering(false);
     }
@@ -82,12 +86,13 @@ export default function ProjectListView(props: Props) {
         </div>
       </div>
 
-      {discovered.length > 0 && (
+      {(discovered.length > 0 || discoverEmpty) && (
         <section className="panel discover-panel">
           <div className="panel-heading">
             <div><p className="eyebrow">DISCOVERED</p><h2>{t("projects.discover")}</h2></div>
           </div>
           <p className="hint">{t("projects.discoverHint")}</p>
+          {discoverEmpty && <p className="muted">{t("projects.discoverEmpty")}</p>}
           <div className="discover-list">
             {discovered.map((group) => (
               <div className="discover-item" key={group.directory}>
