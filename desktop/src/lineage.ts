@@ -43,6 +43,12 @@ export function parseLineage(text: string): LineageReport {
 export function lineageBadge(item: CustomLineage | null, lang: Lang): { text: string; kind: "same" | "modified" | "independent" } {
   const t = (key: string) => translate(lang, key);
   if (!item) return { text: t("detail.unknown"), kind: "independent" };
+  // 外部来源的配置只能靠 originDrift 判定；模板血缘字段对它没有意义。
+  if (item.source?.originKind === "external" && item.originDrift) {
+    if (item.originDrift === "in-sync") return { text: t("detail.originDrift.in-sync"), kind: "same" };
+    if (item.originDrift === "unavailable") return { text: t("detail.originDrift.unavailable"), kind: "independent" };
+    return { text: t(`detail.originDrift.${item.originDrift}`), kind: "modified" };
+  }
   if (!item.source?.template) return { text: t("detail.independent"), kind: "independent" };
   if (item.matchesSource) return { text: item.upstreamChanged ? t("detail.upstreamUpdated") : t("detail.same"), kind: "same" };
   return { text: t("detail.modified"), kind: "modified" };

@@ -34,6 +34,16 @@ describe("lineage domain", () => {
     expect(lineageBadge(item({ upstreamChanged: true }), "en").text).toBe("Unchanged · upstream updated");
   });
 
+  it("badges external-origin drift on the canvas", () => {
+    const external = (drift: string) => item({
+      source: { template: "", repository: "gitee", sourceHash: "abc", createdAt: "2026-12-01", originKind: "external", originPath: "/other/app" },
+      originDrift: drift,
+    });
+    expect(lineageBadge(external("in-sync"), "en").text).toBe("In sync with external origin");
+    expect(lineageBadge(external("origin-changed"), "en")).toEqual({ text: "External origin changed", kind: "modified" });
+    expect(lineageBadge(external("unavailable"), "en").kind).toBe("independent");
+  });
+
   it("parses external-origin drift fields", () => {
     const report = parseLineage(JSON.stringify({
       projectRoot: "/p",
