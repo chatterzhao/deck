@@ -15,15 +15,23 @@ const item = (overrides: Partial<CustomLineage> = {}): CustomLineage => ({
 
 describe("lineage domain", () => {
   it("badges matching, modified and independent customs", () => {
-    expect(lineageBadge(item()).kind).toBe("same");
-    expect(lineageBadge(item({ matchesSource: false, label: "已修改" })).kind).toBe("modified");
-    expect(lineageBadge(item({ source: null })).kind).toBe("independent");
+    expect(lineageBadge(item(), "zh-CN").kind).toBe("same");
+    expect(lineageBadge(item({ matchesSource: false, label: "已修改" }), "zh-CN").kind).toBe("modified");
+    expect(lineageBadge(item({ source: null }), "zh-CN").kind).toBe("independent");
   });
 
   it("shows upstream-changed nuance without claiming modification", () => {
-    const badge = lineageBadge(item({ upstreamChanged: true }));
+    const badge = lineageBadge(item({ upstreamChanged: true }), "zh-CN");
     expect(badge.kind).toBe("same");
     expect(badge.text).toContain("上游已更新");
+  });
+
+  it("localizes badge text in English", () => {
+    expect(lineageBadge(item(), "en").text).toBe("Matches upstream");
+    expect(lineageBadge(item({ matchesSource: false }), "en").text).toBe("Modified");
+    expect(lineageBadge(item({ source: null }), "en").text).toBe("Standalone · no upstream");
+    expect(lineageBadge(null, "en").text).toBe("Unknown");
+    expect(lineageBadge(item({ upstreamChanged: true }), "en").text).toBe("Unchanged · upstream updated");
   });
 
   it("parses CLI lineage report", () => {

@@ -169,7 +169,7 @@ function CustomDetail({ custom, lineage, busy, lang, engines, engine, onEngine, 
   onGitPush: () => void;
 }) {
   const t = (key: string) => translate(lang, key);
-  const badge = lineageBadge(lineage);
+  const badge = lineageBadge(lineage, lang);
   return (
     <>
       <div className={`inspect-badge badge-${badge.kind}`}>{badge.text}</div>

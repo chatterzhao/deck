@@ -214,7 +214,7 @@ export default function CanvasView(props: CanvasProps) {
     customs.forEach((custom, index) => {
       const id = `custom:${custom.name}`;
       const item = lineageMap.get(custom.name) ?? null;
-      const badge = lineageBadge(item);
+      const badge = lineageBadge(item, lang);
       nodes.push({
         id, type: "kindNode", position: { x: COL.custom, y: ROW + index * 170 },
         data: {

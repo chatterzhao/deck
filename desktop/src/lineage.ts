@@ -1,3 +1,5 @@
+import { translate, type Lang } from "./i18n";
+
 /** custom 血缘与一致性状态的桌面端模型，对应 CLI custom lineage --json。 */
 
 export type CustomSource = {
@@ -31,9 +33,10 @@ export function parseLineage(text: string): LineageReport {
 }
 
 /** 画布节点上的一致性徽章：只有真正与上游一致才显示"与上游一致"。 */
-export function lineageBadge(item: CustomLineage | null): { text: string; kind: "same" | "modified" | "independent" } {
-  if (!item) return { text: "未知", kind: "independent" };
-  if (!item.source?.template) return { text: "独立配置", kind: "independent" };
-  if (item.matchesSource) return { text: item.upstreamChanged ? "未改 · 上游已更新" : "与上游一致", kind: "same" };
-  return { text: "已修改", kind: "modified" };
+export function lineageBadge(item: CustomLineage | null, lang: Lang): { text: string; kind: "same" | "modified" | "independent" } {
+  const t = (key: string) => translate(lang, key);
+  if (!item) return { text: t("detail.unknown"), kind: "independent" };
+  if (!item.source?.template) return { text: t("detail.independent"), kind: "independent" };
+  if (item.matchesSource) return { text: item.upstreamChanged ? t("detail.upstreamUpdated") : t("detail.same"), kind: "same" };
+  return { text: t("detail.modified"), kind: "modified" };
 }
