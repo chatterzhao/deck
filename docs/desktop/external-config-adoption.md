@@ -115,7 +115,7 @@ Desktop UI 现状：
 ### 已落地
 - **CLI**：`discover`（只读发现，支持 compose/Dockerfile 变体与常见子目录）、`custom import`（标准化复制 + 双基线来源锚定）、`custom sync`（三策略差异处置 + 时间戳备份）、`custom lineage`（外部来源三方漂移 `originDrift`）。
 - **数据模型**：`CustomSourceInfo` 增加 `OriginPath` / `OriginKind` / `LocalBaselineHash`；`CustomLineageStatus` 增加 `OriginAvailable` / `CurrentOriginHash` / `OriginChanged` / `OriginDrift`。
-- **Desktop**：新增 Tauri `discover_configs` 命令；项目页从"只读路径列表"升级为"发现并纳入已有配置"（顶部与卡片内均有发现入口，发现结果按完整度分类、可一键纳入），i18n 中英双语。
+- **Desktop**：新增 Tauri `discover_configs` 命令；项目页从"只读路径列表"升级为"发现并纳入已有配置"（顶部与卡片内均有发现入口，发现结果按完整度分类、可一键纳入），i18n 中英双语。2026-12-07 补上 `custom sync` 的 UI：外部来源漂移状态与三策略决策按钮出现在 Custom 详情面板，CLI 参数由 `buildCustomSyncArgs` 生成。
 - **文档**：command-matrix、README 补全新命令契约。
 
 ### 关键设计修正（实机发现）
